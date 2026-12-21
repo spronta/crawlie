@@ -1,7 +1,7 @@
 //! Lightweight sitemap fetching. Parses `<loc>` entries from a sitemap or a
 //! sitemap index (following one level of nesting), bounded to a sane cap.
 
-use reqwest::Client;
+use crate::fetch::Http;
 use std::collections::HashSet;
 use url::Url;
 
@@ -28,9 +28,9 @@ fn extract_locs(xml: &str) -> Vec<String> {
     out
 }
 
-async fn fetch_text(client: &Client, url: &str) -> Option<String> {
+async fn fetch_text(client: &Http, url: &str) -> Option<String> {
     let parsed = Url::parse(url).ok()?;
-    let resp = client.get(parsed).send().await.ok()?;
+    let resp = client.get(&parsed).await.ok()?;
     if !resp.status().is_success() {
         return None;
     }
@@ -70,7 +70,7 @@ pub struct Discovery {
 
 /// Discover page URLs from one or more sitemap URLs. Follows sitemap indexes one
 /// level deep and de-duplicates results.
-pub async fn discover(client: &Client, sitemap_urls: &[String]) -> Discovery {
+pub async fn discover(client: &Http, sitemap_urls: &[String]) -> Discovery {
     let mut seen = HashSet::new();
     let mut pages = Vec::new();
     let mut stats = Vec::new();

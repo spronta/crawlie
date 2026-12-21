@@ -19,10 +19,11 @@ use crawlie_core::{
 use serde_json::{json, Value};
 use std::path::PathBuf;
 
-mod auth;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
-const DEFAULT_PROTOCOL: &str = "2024-11-05";
+/// Protocol revisions this server speaks, newest first. A client asking for
+/// one of these gets it; anything else gets the newest.
+const SUPPORTED_PROTOCOLS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
 fn reports_dir() -> PathBuf {
     let home = std::env::var("HOME")
@@ -60,9 +61,14 @@ async fn main() {
         let response = match method {
             "initialize" => ok(id, initialize(&params)),
             "tools/list" => ok(id, tools_list()),
+            // Tool failures are reported in the result (isError) so the
+            // model can see and react to them; protocol errors stay JSON-RPC.
             "tools/call" => match tools_call(params).await {
                 Ok(result) => ok(id, result),
-                Err(msg) => err(id, -32603, &msg),
+                Err(msg) => ok(
+                    id,
+                    json!({ "content": [ { "type": "text", "text": msg } ], "isError": true }),
+                ),
             },
             "ping" => ok(id, json!({})),
             _ => err(id, -32601, &format!("method not found: {method}")),
@@ -85,22 +91,15 @@ fn err(id: Value, code: i64, message: &str) -> Value {
 }
 
 fn initialize(params: &Value) -> Value {
-    let protocol = params
-        .get("protocolVersion")
-        .and_then(|v| v.as_str())
-        .unwrap_or(DEFAULT_PROTOCOL)
+    let requested = params.get("protocolVersion").and_then(|v| v.as_str());
+    let protocol = requested
+        .filter(|v| SUPPORTED_PROTOCOLS.contains(v))
+        .unwrap_or(SUPPORTED_PROTOCOLS[0])
         .to_string();
-    // Surface the shared Crawlie Cloud session (from `crawlie login`) so an
-    // agent knows up-front whether cloud features are usable.
-    let account = match auth::identity() {
-        Some(id) => json!({ "signedIn": true, "email": id.email }),
-        None => json!({ "signedIn": false }),
-    };
     json!({
         "protocolVersion": protocol,
         "capabilities": { "tools": {} },
-        "serverInfo": { "name": "crawlie", "version": env!("CARGO_PKG_VERSION") },
-        "crawlieCloud": account
+        "serverInfo": { "name": "crawlie", "version": env!("CARGO_PKG_VERSION") }
     })
 }
 
@@ -129,9 +128,25 @@ fn tools_list() -> Value {
                     "attr": { "type": "string", "description": "Attribute to read instead of text (e.g. 'href')." },
                     "regex": { "type": "string", "description": "Regex over raw HTML (instead of css)." }
                 }, "required": ["name"] } },
+                "allowedHosts": { "type": "array", "items": { "type": "string" }, "description": "Only send requests to these hosts ('*.example.com' matches the domain and subdomains). Every request and redirect hop is checked before it is sent; off-scope redirects are recorded, never followed." },
+                "strictScope": { "type": "boolean", "default": false, "description": "Keep every request on the start host (plus allowedHosts). Can't be combined with render." },
+                "maxRedirects": { "type": "integer", "default": 10 },
+                "autoThrottle": { "type": "boolean", "default": true, "description": "Back off on 429/503 and honour Retry-After and robots.txt Crawl-delay." },
+                "delayMs": { "type": "integer", "default": 0, "description": "Minimum delay between requests to one host." },
+                "agentChecks": { "type": "boolean", "default": true, "description": "Run the agent-readiness checks (AI crawler access, Markdown for Agents, discovery files) behind summary.agentScore." },
+                "probeBots": { "type": "boolean", "default": false, "description": "Also request the start page with AI crawler user-agents to spot WAF blocks. Sends non-standard user-agent strings to the site." },
+                "rules": { "type": "object", "description": "Rule tuning: { disable: [ruleId], severity: { ruleId: 'error'|'warning'|'notice'|'good' } }.", "properties": { "disable": { "type": "array", "items": { "type": "string" } }, "severity": { "type": "object", "additionalProperties": { "type": "string", "enum": ["error", "warning", "notice", "good"] } } } },
                 "includeIssues": { "type": "boolean", "default": false, "description": "Include the full flat issue list (verbose)." },
                 "includePages": { "type": "boolean", "default": false, "description": "Include full per-page data (verbose)." },
                 "saveReport": { "type": "boolean", "default": true }
+            }, "required": ["url"] }
+        },
+        {
+            "name": "agent_readiness",
+            "description": "Agent readiness for one page: which AI crawlers (OpenAI, Anthropic, Perplexity search bots vs training-only bots) robots.txt lets in, whether the page serves Markdown for Agents, Content Signals, Link headers and .well-known agent discovery files, plus a 0-100 agent score and the findings. Set probeBots to also request the page with AI crawler user-agents and catch WAF blocks.",
+            "inputSchema": { "type": "object", "properties": {
+                "url": { "type": "string" },
+                "probeBots": { "type": "boolean", "default": false }
             }, "required": ["url"] }
         },
         {
@@ -180,11 +195,6 @@ fn tools_list() -> Value {
         {
             "name": "list_rules",
             "description": "List every audit rule crawlie checks, with category, severity, and a one-line summary.",
-            "inputSchema": { "type": "object", "properties": {} }
-        },
-        {
-            "name": "whoami",
-            "description": "Report the Crawlie Cloud account this server is signed in as (shared with the `crawlie login` CLI session). Use it to check whether cloud features are available; if signed out, tell the user to run `crawlie login`.",
             "inputSchema": { "type": "object", "properties": {} }
         },
         {
@@ -255,6 +265,36 @@ async fn tools_call(params: Value) -> Result<Value, String> {
                 config.max_pages = 200;
             }
             run(config, include_pages, include_issues, save).await
+        }
+        "agent_readiness" => {
+            let url = args
+                .get("url")
+                .and_then(|u| u.as_str())
+                .ok_or("missing url")?
+                .to_string();
+            let mut config = CrawlConfig::new(url);
+            config.mode = CrawlMode::Page;
+            config.max_depth = 0;
+            config.check_external = false;
+            config.probe_bots = args
+                .get("probeBots")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let r = crawl(config, |_| {}, CancelToken::new())
+                .await
+                .map_err(|e| e.to_string())?;
+            let issues: Vec<_> = r
+                .issues
+                .iter()
+                .filter(|i| i.category == crawlie_core::types::Category::Agent)
+                .collect();
+            let payload = json!({
+                "url": r.config.url,
+                "agentScore": r.summary.agent_score,
+                "agent": r.agent,
+                "issues": issues,
+            });
+            text_result(serde_json::to_string_pretty(&payload).unwrap_or_default())
         }
         "audit_url" => {
             let url = args
@@ -390,20 +430,6 @@ async fn tools_call(params: Value) -> Result<Value, String> {
             }
         }
         "list_rules" => text_result(serde_json::to_string_pretty(&all_rules()).unwrap_or_default()),
-        "whoami" => {
-            let payload = match auth::identity() {
-                Some(id) => json!({
-                    "signedIn": true,
-                    "email": id.email,
-                    "endpoint": id.endpoint,
-                }),
-                None => json!({
-                    "signedIn": false,
-                    "hint": "Run `crawlie login` in a terminal to sign in to Crawlie Cloud.",
-                }),
-            };
-            text_result(serde_json::to_string_pretty(&payload).unwrap_or_default())
-        }
         "list_reports" => {
             let reports = ReportStore::new(reports_dir()).list();
             text_result(serde_json::to_string_pretty(&reports).unwrap_or_default())
@@ -475,8 +501,8 @@ fn headline(r: &CrawlResult) -> String {
         .map(|f| format!("{} ({} affected)", f.title, f.count))
         .unwrap_or_else(|| "no issues".into());
     format!(
-        "Health {}/100 · GEO {}/100 · A11y {}/100 · {} pages · {} errors, {} warnings, {} notices. Top fix: {}.",
-        s.health_score, s.geo_score, s.a11y_score, s.total_pages, s.errors, s.warnings, s.notices, lead
+        "Health {}/100 · GEO {}/100 · A11y {}/100 · Agent {}/100 · {} pages · {} errors, {} warnings, {} notices. Top fix: {}.",
+        s.health_score, s.geo_score, s.a11y_score, s.agent_score, s.total_pages, s.errors, s.warnings, s.notices, lead
     )
 }
 
@@ -495,7 +521,9 @@ fn result_payload(
         "sitemapUrls": result.sitemap_urls,
         "sitemapFound": result.sitemap_found,
         "llmsTxtFound": result.llms_txt_found,
+        "agent": result.agent,
         "pageCount": result.pages.len(),
+        "schemaVersion": result.schema_version,
     });
     if include_issues {
         payload["issues"] = serde_json::to_value(&result.issues).unwrap_or(Value::Null);
@@ -506,6 +534,12 @@ fn result_payload(
     text_result(serde_json::to_string_pretty(&payload).unwrap_or_default())
 }
 
+/// A tool result. JSON objects are also returned as `structuredContent`
+/// (protocol 2025-06-18+) so clients can use the fields directly.
 fn text_result(text: String) -> Result<Value, String> {
-    Ok(json!({ "content": [ { "type": "text", "text": text } ], "isError": false }))
+    let mut out = json!({ "content": [ { "type": "text", "text": text } ], "isError": false });
+    if let Ok(v @ Value::Object(_)) = serde_json::from_str::<Value>(&text) {
+        out["structuredContent"] = v;
+    }
+    Ok(out)
 }

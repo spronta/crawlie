@@ -316,7 +316,14 @@ fn collect_search_text(el: ElementRef, out: &mut String) {
             Node::Element(e) => {
                 if matches!(
                     e.name(),
-                    "script" | "style" | "noscript" | "template" | "nav" | "header" | "footer" | "aside"
+                    "script"
+                        | "style"
+                        | "noscript"
+                        | "template"
+                        | "nav"
+                        | "header"
+                        | "footer"
+                        | "aside"
                 ) {
                     continue;
                 }
@@ -343,46 +350,83 @@ fn search_passages(root: ElementRef, breadcrumbs: &[String]) -> Vec<SearchSectio
     let mut hierarchy: Vec<(u8, String)> = Vec::new();
     for node in root.descendants() {
         if let Node::Element(element) = node.value() {
-            let Some(level) = heading_level(element.name()) else { continue };
-            let Some(el) = ElementRef::wrap(node) else { continue };
+            let Some(level) = heading_level(element.name()) else {
+                continue;
+            };
+            let Some(el) = ElementRef::wrap(node) else {
+                continue;
+            };
             let value = collapse(&el.text().collect::<String>());
-            if value.is_empty() { continue }
+            if value.is_empty() {
+                continue;
+            }
             while hierarchy.last().map(|(l, _)| *l >= level).unwrap_or(false) {
                 hierarchy.pop();
             }
             hierarchy.push((level, value.clone()));
-            let anchor = el.value().attr("id").map(str::to_string)
+            let anchor = el
+                .value()
+                .attr("id")
+                .map(str::to_string)
                 .filter(|s| !s.trim().is_empty());
             sections.push(SearchSection {
                 heading: value,
                 level,
                 anchor,
                 text: String::new(),
-                breadcrumbs: breadcrumbs.iter().cloned()
-                    .chain(hierarchy.iter().map(|(_, h)| h.clone())).collect(),
+                breadcrumbs: breadcrumbs
+                    .iter()
+                    .cloned()
+                    .chain(hierarchy.iter().map(|(_, h)| h.clone()))
+                    .collect(),
                 kind: None,
             });
             continue;
         }
-        let Node::Text(raw) = node.value() else { continue };
+        let Node::Text(raw) = node.value() else {
+            continue;
+        };
         let hidden = node.ancestors().any(|ancestor| {
-            ancestor.value().as_element().map(|element| {
-                matches!(element.name(), "script" | "style" | "noscript" | "template" | "nav" | "header" | "footer" | "aside")
-                    || heading_level(element.name()).is_some()
-                    || element.attr("aria-hidden") == Some("true")
-            }).unwrap_or(false)
+            ancestor
+                .value()
+                .as_element()
+                .map(|element| {
+                    matches!(
+                        element.name(),
+                        "script"
+                            | "style"
+                            | "noscript"
+                            | "template"
+                            | "nav"
+                            | "header"
+                            | "footer"
+                            | "aside"
+                    ) || heading_level(element.name()).is_some()
+                        || element.attr("aria-hidden") == Some("true")
+                })
+                .unwrap_or(false)
         });
-        if hidden { continue }
+        if hidden {
+            continue;
+        }
         let value = collapse(raw);
-        if value.is_empty() { continue }
+        if value.is_empty() {
+            continue;
+        }
         if sections.is_empty() {
             sections.push(SearchSection {
-                heading: String::new(), level: 0, anchor: None, text: String::new(),
-                breadcrumbs: breadcrumbs.to_vec(), kind: Some("lead".into()),
+                heading: String::new(),
+                level: 0,
+                anchor: None,
+                text: String::new(),
+                breadcrumbs: breadcrumbs.to_vec(),
+                kind: Some("lead".into()),
             });
         }
         let current = sections.last_mut().expect("section exists");
-        if !current.text.is_empty() { current.text.push(' ') }
+        if !current.text.is_empty() {
+            current.text.push(' ')
+        }
         current.text.push_str(&value);
     }
     sections.retain(|s| !s.heading.is_empty() || !s.text.is_empty());
@@ -601,14 +645,22 @@ pub fn parse_html(body: &str, final_url: &Url, host: &str, extractors: &[Extract
                 text = text.chars().take(OUTLINE_TEXT_CAP - 1).collect();
                 text.push('…');
             }
-            let level = e.value().name().as_bytes().get(1).map(|b| b - b'0').unwrap_or(1);
+            let level = e
+                .value()
+                .name()
+                .as_bytes()
+                .get(1)
+                .map(|b| b - b'0')
+                .unwrap_or(1);
             Some((level, text))
         })
         .take(OUTLINE_CAP)
         .collect();
 
     let breadcrumbs: Vec<String> = doc
-        .select(&sel("[aria-label='breadcrumb'], [aria-label='Breadcrumb'], .breadcrumb, nav.breadcrumbs"))
+        .select(&sel(
+            "[aria-label='breadcrumb'], [aria-label='Breadcrumb'], .breadcrumb, nav.breadcrumbs",
+        ))
         .map(|e| collapse(&e.text().collect::<String>()))
         .filter(|s| !s.is_empty())
         .take(3)
@@ -1153,7 +1205,10 @@ fn extract_faq_sections(
             }
         }
         serde_json::Value::Object(map) => {
-            let ty = map.get("@type").and_then(serde_json::Value::as_str).unwrap_or("");
+            let ty = map
+                .get("@type")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("");
             if matches!(ty, "FAQPage" | "QAPage") {
                 let entities: Vec<&serde_json::Value> = match map.get("mainEntity") {
                     Some(serde_json::Value::Array(items)) => items.iter().collect(),
@@ -1161,11 +1216,15 @@ fn extract_faq_sections(
                     None => Vec::new(),
                 };
                 for entity in entities {
-                    let question = json_string(entity, "name").map(plain_json_text).unwrap_or_default();
+                    let question = json_string(entity, "name")
+                        .map(plain_json_text)
+                        .unwrap_or_default();
                     let answer = entity
                         .get("acceptedAnswer")
                         .or_else(|| entity.get("suggestedAnswer"))
-                        .and_then(|answer| json_string(answer, "text").or_else(|| json_string(answer, "name")))
+                        .and_then(|answer| {
+                            json_string(answer, "text").or_else(|| json_string(answer, "name"))
+                        })
                         .map(plain_json_text)
                         .unwrap_or_default();
                     if question.is_empty() || answer.is_empty() {

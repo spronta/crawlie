@@ -2,9 +2,9 @@
 
 # crawlie
 
-**The fast, free, open-source technical SEO + GEO crawler — built for humans and agents.**
+**The fast, free, open-source SEO, GEO and agent-readiness crawler — built for humans and agents.**
 
-Crawl any site for broken links, redirects, missing metadata, and 40+ SEO & Generative-Engine checks — with plain-English guidance on every fix. Runs locally, ships a CLI and an MCP server, and costs nothing.
+Crawl any site for broken links, redirects, missing metadata, AI-search gaps and blocked AI crawlers: 150+ checks, each with plain-English guidance on the fix. Runs entirely on your machine with no account, ships a CLI, an MCP server, a desktop app and a GitHub Action, and costs nothing.
 
 [![npm](https://img.shields.io/npm/v/crawlie?color=cb3837&logo=npm&label=crawlie)](https://www.npmjs.com/package/crawlie)
 [![CI](https://github.com/spronta/crawlie/actions/workflows/ci.yml/badge.svg)](https://github.com/spronta/crawlie/actions/workflows/ci.yml)
@@ -72,23 +72,26 @@ cargo install --path crates/crawlie-mcp      # installs `crawlie-mcp`
 
 ```bash
 # Crawl a whole site (respects robots.txt, seeds from sitemap.xml)
-crawlie crawl https://example.com --format pretty
+crawlie crawl https://example.com
 
 # Audit a single page, or a specific set of pages
 crawlie audit https://example.com/pricing
 crawlie audit https://example.com/a https://example.com/b
 
+# Which AI crawlers can reach this page, and what do they see?
+crawlie agent https://example.com --probe-bots
+
 # Save a shareable, self-contained HTML report
 crawlie crawl https://example.com --format html -o report.html
 
 # Clean JSON on stdout (perfect for piping / scripting / agents)
-crawlie crawl https://example.com --format json -o report.json
+crawlie crawl https://example.com | jq .summary
 
 # Learn why any finding matters and how to fix it
-crawlie explain geo-not-answerable
+crawlie explain agent-ai-search-bot-blocked
 ```
 
-**Output formats:** `pretty` (terminal), `json` (machine-readable, the default), `csv` (issues), `html` (shareable file).
+**Output formats:** `pretty` (the default in a terminal), `json` (the default when piped or written to a file), `markdown` (for PR comments and CI summaries), `csv` (issues), `html` (shareable file), `pdf`.
 
 **Common flags:**
 
@@ -98,12 +101,54 @@ crawlie explain geo-not-answerable
 | `--max-depth <n>` | Max click depth from the seed |
 | `--concurrency <n>` | Parallel requests (default 16) |
 | `--include <glob>` / `--exclude <glob>` | Scope the crawl by URL pattern |
-| `--no-robots` / `--no-sitemap` / `--no-external` | Turn off robots.txt, sitemap seeding, external link checks |
+| `--strict-scope` / `--allow-host <host>` | Never send a request outside the start host (or the listed hosts): every redirect hop, robots.txt, sitemap and link check is checked before it is sent |
+| `--max-redirects <n>` | Redirect hops followed per page (default 10) |
+| `--delay <ms>` / `--no-auto-throttle` | Pace requests; crawlie backs off on 429/503 and honours `Retry-After` and `Crawl-delay` by default |
+| `--probe-bots` | Also request the start page with AI crawler user-agents to catch WAF blocks |
+| `--no-robots` / `--no-sitemap` / `--no-external-checks` | Turn off robots.txt, sitemap seeding, external link checks |
+| `--disable-rule <id>` / `--rule-severity <id>=<sev>` | Tune rules for this site |
 | `--severity error\|warning\|notice` | Only output findings at/above a level |
 | `--save` | Save to local report history (`crawlie reports`, `crawlie report <id>`) |
 | `--fail-on error\|warning` | Non-zero exit code for CI gating |
+| `--min-health` / `--min-geo` / `--min-a11y` / `--min-agent <n>` | Fail when a score drops below a threshold |
+| `--markdown-summary <path>` | Also write a Markdown report, whatever `--format` is |
 
-Every crawl returns three scores: a **Health** score (technical SEO), a **GEO** score (AI-search readiness), and an **Accessibility** score (WCAG conformance) — each reported separately so one kind of problem never hides another.
+Every crawl returns four scores, each reported separately so one kind of problem never hides another: **Health** (technical SEO), **GEO** (can AI search quote your pages), **Accessibility** (WCAG conformance) and **Agent readiness** (can AI crawlers and agents reach and use the site).
+
+### Project config: `crawlie.toml`
+
+Put a `crawlie.toml` in your repo and `crawlie crawl` picks it up from the current directory or any parent. Flags override it.
+
+```toml
+url = "https://example.com"
+
+[crawl]
+max_pages = 2000
+strict_scope = true
+allowed_hosts = ["example.com", "*.example.com"]
+exclude_paths = ["/search"]
+
+[rules]
+disable = ["geo-no-llms-txt"]
+severity = { "thin-content" = "error" }
+
+[ci]
+fail_on = "error"
+min_health = 80
+min_agent = 50
+```
+
+### In CI: the GitHub Action
+
+```yaml
+- uses: spronta/crawlie@v1.0.0
+  with:
+    url: https://staging.example.com
+    fail-on: error
+    min-agent: 50
+```
+
+The action runs crawlie through `npx`, writes the Markdown report to the job summary, and exposes `report` (Markdown) and `json` outputs you can post as a PR comment.
 
 ---
 
@@ -135,35 +180,6 @@ claude mcp add crawlie crawlie-mcp
 
 (Any MCP-compatible client works — Cursor, Cline, your own agent. It speaks JSON-RPC over stdio.)
 
-### Hosted: the Crawlie Cloud MCP (no install)
-
-Prefer not to install anything, or want crawls to run on our infrastructure? Point any MCP client at the hosted endpoint and authenticate with a Crawlie API key (create one in the dashboard under Settings, API keys). It speaks MCP Streamable HTTP.
-
-**Endpoint:** `https://crawlie.app/mcp`
-
-For **Claude Code**:
-
-```bash
-claude mcp add --transport http crawlie-cloud https://crawlie.app/mcp \
-  --header "Authorization: Bearer crw_your_key"
-```
-
-For **Claude Desktop** (or any client that takes a JSON config):
-
-```jsonc
-{
-  "mcpServers": {
-    "crawlie-cloud": {
-      "type": "http",
-      "url": "https://crawlie.app/mcp",
-      "headers": { "Authorization": "Bearer crw_your_key" }
-    }
-  }
-}
-```
-
-Hosted crawls run on the same engine as the dashboard, are scoped to your team, and are metered against your plan. The tools mirror the local server (`crawl_site`, `audit_url`, `top_fixes`, `geo_gaps`, `affected_urls`, `diff_reports`, plus `crawl_status` to poll a long crawl and `get_report` / `list_reports` over your saved cloud reports). Every crawl returns a `reportId` you can re-slice later without re-crawling.
-
 ### One-step install: the Claude Code plugin
 
 The fastest path. The [`crawlie` plugin](.claude-plugin/plugin.json) bundles the MCP server **and** a set of skills (audit playbooks) in a single install — the MCP server auto-runs via `npx`, so you don't even pre-install the binary:
@@ -185,6 +201,9 @@ The [`skills/`](skills/) folder holds standalone [Agent Skills](https://agentski
 | `crawl_site` | Crawl + audit a whole site (SEO + GEO), returns scores, issues, per-page data |
 | `audit_url` | Audit a single page |
 | `audit_urls` | Audit an explicit list of pages |
+| `agent_readiness` | AI crawler access, Markdown for Agents, Content Signals and agent discovery files for one page |
+| `top_fixes` / `geo_gaps` / `affected_urls` / `link_graph` | Slice a saved report without re-crawling |
+| `diff_reports` | What changed between two crawls |
 | `explain_issue` | Why a rule matters + how to fix it |
 | `list_rules` | The full catalogue of checks |
 | `list_reports` / `get_report` | Read saved crawl history |
@@ -243,7 +262,7 @@ Whole-site / single-page / URL-list modes, live progress, **Health**, **GEO** & 
 
 ## What it checks
 
-*57 rules and counting.*
+*150+ rules and counting.*
 
 **Technical SEO** — broken links · 4xx/5xx · redirects & chains · titles & meta descriptions (missing / duplicate / length) · H1s · canonicals · noindex / nofollow / X-Robots-Tag · robots.txt blocking · images missing alt · thin & duplicate content · orphan & deep pages
 
@@ -256,6 +275,8 @@ Whole-site / single-page / URL-list modes, live progress, **Health**, **GEO** & 
 **Structured-data validation** — parses JSON-LD and checks each item against Google's rich-result requirements: invalid markup, missing required fields, and missing recommended fields (Product, Article, Recipe, Event, FAQ, Breadcrumb, and more)
 
 **JavaScript rendering** — crawl with `--render` to audit each page's post-JavaScript DOM via headless Chrome, so client-rendered content (React/Next/Vue) is seen, and `content-requires-js` flags pages whose content only exists after JS runs
+
+**Agent readiness** — which AI crawlers robots.txt lets in, split into search and assistant crawlers (OAI-SearchBot, ChatGPT-User, ClaudeBot, Claude-SearchBot, PerplexityBot…) and training-only crawlers (GPTBot, Google-Extended, CCBot…), so a deliberate training opt-out never costs points · optional edge probe for WAF blocks · Markdown for Agents (`Accept: text/markdown`) · Content Signals · `Link` headers · `/.well-known` discovery files (API catalog, MCP server card, agent skills, Web Bot Auth, OAuth), rolled into an **Agent score**
 
 **GEO — Generative Engine Optimization** — structured data, semantic HTML, answer-readiness, authorship/E-E-A-T, dated content, question-style headings, and extractable blocks, rolled into a per-page **GEO score**.
 
@@ -271,7 +292,8 @@ Every finding links to plain-English guidance: **why it matters**, **how to fix 
 | Engine | **Rust, async, tiny binary** | Java (JVM) | .NET |
 | CLI with JSON output | ✅ | partial | ❌ |
 | JavaScript rendering | ✅ headless Chrome | ✅ | ✅ |
-| **MCP server (agent-native)** | ✅ | ❌ | ❌ |
+| **MCP server (agent-native)** | ✅ | ✅ (v24+) | ❌ |
+| **No account or licence key** | ✅ | ❌ | ❌ |
 | **GEO — AI/answer-engine audit** | ✅ | ❌ | ❌ |
 | **"Why it matters" built in** | ✅ every issue | ❌ | partial |
 | Shareable HTML report | ✅ | paid | ✅ |
@@ -296,20 +318,22 @@ apps/
 
 ## Roadmap
 
-- Cloud workers (shared Rust core) for scheduled/remote crawls
-- JavaScript rendering for SPA-heavy sites
-- Crawl-to-crawl comparison & regression alerts
-- Internal-link graph visualization
+Shipped in 1.0: strict crawl scope, auto-throttle, the Agent readiness score, `crawlie.toml`, rule tuning, CI score gates, the GitHub Action and an MCP server on the current protocol. Next:
+
+- One module per rule with a fixture test each, so adding a rule is a good first issue
+- Declarative rule packs that match selectors, headers and status codes, not only text
+- A WebAssembly build of the engine on npm for build-tool integrations
+- Windows and Linux desktop builds
+
+Crawlie is and stays fully local: no account, no API key, nothing phoning home except the optional update check.
 
 ---
 
 ## License & author
 
-**MIT** © **[Spronta Ltd](https://crawlie.dev)** — the crawler engine, CLI, MCP
-server, and desktop app: everything in this repository is MIT. Crawlie Cloud (the
-hosted crawl service and the marketing site) is a separate, closed-source product
-and is not part of this repository. Pull requests to the open engine, CLI, and
-desktop app are very welcome.
+**MIT** © **[Spronta Ltd](https://www.spronta.com/?utm_source=github&utm_medium=readme&utm_campaign=crawlie-to-spronta&utm_content=license)**. The crawler engine, CLI, MCP
+server, desktop app and skills: everything in this repository is MIT, runs
+entirely on your machine, and needs no account. Pull requests are very welcome.
 
 Built by Sean Ryan — Lead Marketing Engineer at Pendo.io, building AI for marketers on the side. **[Connect on LinkedIn →](https://linkedin.com/in/sean-exe)**
 

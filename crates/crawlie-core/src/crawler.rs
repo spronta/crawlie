@@ -4,7 +4,9 @@
 //! and the audit pass.
 
 use crate::audit::audit_one;
-use crate::fetch::{build_client, check_status, FetchOutcome};
+use crate::fetch::{
+    build_reqwest, check_status, FetchOutcome, HostScope, Http, HttpError, Throttle,
+};
 use crate::pagestore::PageStore;
 use crate::parse::{parse_html, Parsed};
 use crate::render::Renderer;
@@ -35,7 +37,7 @@ impl CancelToken {
     }
 }
 
-async fn verify_link(client: reqwest::Client, u: Url) -> (String, u16) {
+async fn verify_link(client: Http, u: Url) -> (String, u16) {
     let status = check_status(&client, &u).await;
     (normalize(&u), status)
 }
@@ -100,7 +102,7 @@ fn diff_render(raw: &Parsed, rend: &Parsed) -> Option<RenderDiff> {
 /// JS-dependent content. A render failure is non-fatal: the raw HTML is used.
 #[allow(clippy::too_many_arguments)]
 async fn fetch_one(
-    client: &reqwest::Client,
+    client: &Http,
     renderer: Option<&Renderer>,
     vitals_budget: Option<&AtomicUsize>,
     u: &Url,
@@ -109,8 +111,8 @@ async fn fetch_one(
     render_wait_ms: u64,
     render_js: Option<&str>,
     max_body: usize,
-) -> Result<Fetched, reqwest::Error> {
-    let o = crate::fetch::fetch_capped(client, u, 10, max_body).await?;
+) -> Result<Fetched, HttpError> {
+    let o = crate::fetch::fetch_capped(client, u, client.max_redirects(), max_body).await?;
     let mut rendered = false;
     let mut pre_render_word_count = 0usize;
     let mut raw_parsed: Option<Parsed> = None;
@@ -137,7 +139,10 @@ async fn fetch_one(
                     .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
                     .is_ok(),
             };
-            if let Ok(res) = r.render_html(&o.final_url, render_wait_ms, render_js, full).await {
+            if let Ok(res) = r
+                .render_html(&o.final_url, render_wait_ms, render_js, full)
+                .await
+            {
                 html = Some(res.html);
                 web_vitals = res.vitals;
                 contrast = res.contrast;
@@ -373,7 +378,7 @@ struct Prep {
     seed: Url,
     host: String,
     seed_redirected_from: Option<String>,
-    client: reqwest::Client,
+    client: Http,
     renderer: Option<Arc<Renderer>>,
     /// Remaining full-resource renders (the lab-vitals sample); `None` means
     /// sampling is off and every page renders full.
@@ -419,8 +424,45 @@ where
         .host_str()
         .ok_or_else(|| CrawlError::InvalidUrl("URL is missing a host".into()))?
         .to_string();
-    let client = build_client(&config.user_agent, config.timeout_secs)
-        .map_err(|e| CrawlError::Client(e.to_string()))?;
+    // Host scope (#8): with `strict_scope` or `allowed_hosts`, no request may
+    // leave the allowed hosts, redirects included.
+    let scope = if config.strict_scope || !config.allowed_hosts.is_empty() {
+        let mut hosts = config.allowed_hosts.clone();
+        if config.strict_scope {
+            hosts.push(host.clone());
+        }
+        HostScope::only(hosts)
+    } else {
+        HostScope::open()
+    };
+    if !scope.is_open() {
+        if config.render {
+            return Err(CrawlError::Config(
+                "strict scope can't be combined with JavaScript rendering: a browser loads \
+                 resources from other hosts that crawlie can't intercept"
+                    .into(),
+            ));
+        }
+        for s in &seeds {
+            if let Ok(u) = Url::parse(s) {
+                if !scope.allows(&u) {
+                    return Err(CrawlError::Config(format!(
+                        "{s} is outside the allowed hosts; add its host with --allow-host"
+                    )));
+                }
+            }
+        }
+    }
+    let client = Http::new(
+        build_reqwest(&config.user_agent, config.timeout_secs)
+            .map_err(|e| CrawlError::Client(e.to_string()))?,
+        scope,
+        Throttle::new(
+            config.auto_throttle,
+            std::time::Duration::from_millis(config.delay_ms),
+        ),
+        config.max_redirects,
+    );
 
     // Resolve the seed to its canonical host. Many sites 301/308 the apex to
     // `www` (or http→https); without this the audit keys robots/sitemap/llms and
@@ -428,6 +470,13 @@ where
     let mut seed_redirected_from: Option<String> = None;
     if config.resolve_host && config.mode != CrawlMode::List {
         if let Ok(outcome) = crate::fetch::fetch(&client, &seed, 6).await {
+            if let Some(b) = &outcome.redirect_blocked {
+                return Err(CrawlError::Config(format!(
+                    "the start URL redirects to {}, which is outside the allowed hosts; \
+                     allow it with --allow-host or audit the literal host with --no-resolve-host",
+                    b.to
+                )));
+            }
             if let Some(fhost) = outcome.final_url.host_str() {
                 if !fhost.eq_ignore_ascii_case(&host) {
                     seed_redirected_from = Some(seed.to_string());
@@ -474,6 +523,14 @@ where
     } else {
         Robots::default()
     };
+    // Honour the site's Crawl-delay for our user-agent (capped by the throttle).
+    if config.respect_robots {
+        if let Some(d) = robots.crawl_delay {
+            client
+                .throttle()
+                .raise_min_delay(std::time::Duration::from_secs_f64(d.min(30.0)));
+        }
+    }
     // `robots.found` is only set when we actually fetched (respect_robots). When
     // we didn't, do a cheap existence check so the audit signal is still accurate.
     let robots_found = if config.respect_robots {
@@ -530,6 +587,7 @@ where
                     .map(|h| crate::parse::same_site(&host, h))
                     .unwrap_or(false);
                 if same
+                    && client.allows(&u)
                     && !is_asset(&u)
                     && passes_filters(config, u.as_str())
                     && !filters.excluded(&u)
@@ -595,6 +653,37 @@ fn sitemap_limit_issues(stats: &[sitemap::SitemapStat], out: &mut Vec<Issue>) {
             });
         }
     }
+}
+
+/// Site-level agent-readiness checks, then the project's rule overrides.
+/// Shared by both crawl paths; runs after every other issue is in.
+async fn finish_issues(
+    config: &CrawlConfig,
+    client: &Http,
+    seed: &Url,
+    robots: &Robots,
+    visited: &HashSet<String>,
+    cancel: &CancelToken,
+    issues: &mut Vec<Issue>,
+) -> Option<crate::agent::AgentReadiness> {
+    let agent = if config.agent_checks && !cancel.is_cancelled() {
+        let host = seed.host_str().unwrap_or("");
+        let mut sample: Vec<String> = visited
+            .iter()
+            .filter_map(|v| Url::parse(v).ok())
+            .filter(|u| u.host_str() == Some(host))
+            .map(|u| robots_path(&u))
+            .collect();
+        sample.sort();
+        sample.truncate(500);
+        let a = crate::agent::audit(client, seed, robots, &sample, config.probe_bots).await;
+        issues.extend(a.issues(seed.as_str()));
+        Some(a)
+    } else {
+        None
+    };
+    config.rules.apply(issues);
+    agent
 }
 
 /// Run a full crawl + audit. `on_event` receives streaming progress; `cancel`
@@ -710,7 +799,7 @@ where
                                 continue;
                             }
                             let Ok(lu) = Url::parse(link) else { continue };
-                            if is_asset(&lu) {
+                            if is_asset(&lu) || !client.allows(&lu) {
                                 continue;
                             }
                             if filters.excluded(&lu) {
@@ -814,7 +903,9 @@ where
                     continue;
                 }
                 if let Ok(u) = Url::parse(l) {
-                    targets.push(u);
+                    if client.allows(&u) {
+                        targets.push(u);
+                    }
                 }
             }
         }
@@ -874,7 +965,9 @@ where
                     continue;
                 }
                 if let Ok(u) = Url::parse(i) {
-                    targets.push(u);
+                    if client.allows(&u) {
+                        targets.push(u);
+                    }
                 }
             }
         }
@@ -940,13 +1033,24 @@ where
             detail: None,
         });
     }
+    let agent = finish_issues(
+        &config,
+        &client,
+        &seed,
+        &robots,
+        &visited,
+        &cancel,
+        &mut issues,
+    )
+    .await;
     // Per-page SEO scores (Yoast-style) from each page's own issues.
     let seo = crate::scoring::page_seo_scores(&pages, &issues);
     for (i, p) in pages.iter_mut().enumerate() {
         p.seo_score = seo[i];
     }
 
-    let summary = build_summary(&pages, &issues, start.elapsed().as_millis() as u64);
+    let mut summary = build_summary(&pages, &issues, start.elapsed().as_millis() as u64);
+    summary.agent_score = agent.as_ref().map(|a| a.score).unwrap_or(0);
     let link_graph = crate::scoring::build_link_graph(&pages);
     // Reflect the resolved host in the stored config so the report is about the
     // host we actually audited; `seed_redirected_from` keeps the original.
@@ -992,6 +1096,8 @@ where
         seed_redirected_from,
         started_at,
         custom_rules: Vec::new(),
+        agent,
+        schema_version: crate::types::SCHEMA_VERSION,
     })
 }
 
@@ -1118,7 +1224,7 @@ where
                                 continue;
                             }
                             let Ok(lu) = Url::parse(link) else { continue };
-                            if is_asset(&lu) {
+                            if is_asset(&lu) || !client.allows(&lu) {
                                 continue;
                             }
                             if filters.excluded(&lu) {
@@ -1184,7 +1290,9 @@ where
                         continue;
                     }
                     if let Ok(u) = Url::parse(i) {
-                        targets.push(u);
+                        if client.allows(&u) {
+                            targets.push(u);
+                        }
                     }
                 }
             })
@@ -1233,7 +1341,9 @@ where
                         continue;
                     }
                     if let Ok(u) = Url::parse(l) {
-                        targets.push(u);
+                        if client.allows(&u) {
+                            targets.push(u);
+                        }
                     }
                 }
             })
@@ -1338,6 +1448,16 @@ where
         });
     }
 
+    let agent = finish_issues(
+        &config,
+        &client,
+        &seed,
+        &robots,
+        &visited,
+        &cancel,
+        &mut issues,
+    )
+    .await;
     // Per-page SEO penalty (Yoast-style), grouped by URL — applied in write-back.
     let seo_penalty = seo_penalty_by_url(&issues);
 
@@ -1400,7 +1520,8 @@ where
         .map_err(ioerr)?;
     store.commit().map_err(ioerr)?;
 
-    let summary = acc.finish(&issues, start.elapsed().as_millis() as u64);
+    let mut summary = acc.finish(&issues, start.elapsed().as_millis() as u64);
+    summary.agent_score = agent.as_ref().map(|a| a.score).unwrap_or(0);
     on_event(CrawlEvent::Done {
         summary: summary.clone(),
     });
@@ -1433,6 +1554,8 @@ where
         seed_redirected_from,
         started_at,
         custom_rules: Vec::new(),
+        agent,
+        schema_version: crate::types::SCHEMA_VERSION,
     };
     // Persist the findings + metadata so the .db is a complete, queryable crawl.
     store.finalize(&result).map_err(ioerr)?;
@@ -1444,7 +1567,10 @@ where
 fn seo_penalty_by_url(issues: &[Issue]) -> HashMap<String, f32> {
     let mut penalty: HashMap<String, f32> = HashMap::new();
     for i in issues {
-        if i.category == Category::Geo {
+        if matches!(
+            i.category,
+            Category::Geo | Category::Accessibility | Category::Agent
+        ) {
             continue;
         }
         let w = match i.severity {
@@ -1533,6 +1659,7 @@ impl SummaryAcc {
             } else {
                 0
             },
+            agent_score: 0,
             avg_response_ms: if self.rt_count > 0 {
                 self.total_rt / self.rt_count
             } else {
@@ -1607,6 +1734,7 @@ fn build_page(
         final_url: final_url_str,
         status: o.status,
         redirect_chain: o.redirects,
+        redirect_blocked: o.redirect_blocked,
         content_type: o.content_type,
         response_time_ms: o.elapsed_ms,
         size_bytes: o.size_bytes,
@@ -1625,13 +1753,22 @@ fn build_page(
         text_ratio: parsed.as_ref().map(|p| p.text_ratio).unwrap_or(0.0),
         text: parsed.as_ref().and_then(|p| p.text.clone()),
         search_text: parsed.as_ref().and_then(|p| p.search_text.clone()),
-        headings: parsed.as_ref().map(|p| p.headings.clone()).unwrap_or_default(),
+        headings: parsed
+            .as_ref()
+            .map(|p| p.headings.clone())
+            .unwrap_or_default(),
         heading_outline: parsed
             .as_ref()
             .map(|p| p.heading_outline.clone())
             .unwrap_or_default(),
-        search_sections: parsed.as_ref().map(|p| p.search_sections.clone()).unwrap_or_default(),
-        breadcrumbs: parsed.as_ref().map(|p| p.breadcrumbs.clone()).unwrap_or_default(),
+        search_sections: parsed
+            .as_ref()
+            .map(|p| p.search_sections.clone())
+            .unwrap_or_default(),
+        breadcrumbs: parsed
+            .as_ref()
+            .map(|p| p.breadcrumbs.clone())
+            .unwrap_or_default(),
         canonical,
         meta_robots,
         lang: parsed.as_ref().and_then(|p| p.lang.clone()),
@@ -1732,6 +1869,7 @@ fn error_page(url: &Url, depth: usize, error: String) -> Page {
         final_url: normalize(url),
         status: 0,
         redirect_chain: Vec::new(),
+        redirect_blocked: None,
         content_type: None,
         response_time_ms: 0,
         size_bytes: 0,
@@ -1842,6 +1980,7 @@ fn build_summary(pages: &[Page], issues: &[Issue], duration_ms: u64) -> Summary 
         health_score: health_score(pages, issues),
         geo_score: site_geo_score(pages),
         a11y_score: site_a11y_score(pages),
+        agent_score: 0,
         avg_response_ms: if rt_count > 0 { total_rt / rt_count } else { 0 },
         indexable_pages: indexable,
         duplicate_pages: dupes,

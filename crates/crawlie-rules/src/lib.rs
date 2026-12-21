@@ -8,7 +8,7 @@
 //! * **is deterministic** — same text + same pack ⇒ same result, every run;
 //! * **is portable** — pure Rust, no async, no I/O, no clock, so the exact same
 //!   pack compiles to a native binary (laptop / CI) *and* to `wasm32` (a
-//!   Cloudflare Worker for Crawlie Cloud);
+//!   WebAssembly host such as an edge worker);
 //! * **is editable & writable** — packs are plain text a human edits or an
 //!   agent generates, then version-controls alongside the site;
 //! * **explains itself** — evaluation yields a [`Ledger`] of exactly which

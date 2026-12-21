@@ -26,6 +26,9 @@ fn default_user_agent() -> String {
 fn default_true() -> bool {
     true
 }
+fn default_max_redirects() -> usize {
+    crate::fetch::DEFAULT_MAX_REDIRECTS
+}
 fn default_render_wait() -> u64 {
     0
 }
@@ -130,6 +133,38 @@ pub struct CrawlConfig {
     /// historical behavior.
     #[serde(default)]
     pub vitals_sample_pages: usize,
+    /// Hosts the crawl may send requests to (`*.example.com` matches the
+    /// domain and its subdomains). When non-empty, or when `strict_scope` is
+    /// on, every request is checked **before** it is sent: pages, every
+    /// redirect hop, robots.txt, sitemaps and link/image checks. A redirect
+    /// to any other host is recorded as `redirectBlocked`, never followed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allowed_hosts: Vec<String>,
+    /// Restrict every request to the start host (plus `allowed_hosts`).
+    #[serde(default)]
+    pub strict_scope: bool,
+    /// Maximum redirect hops followed per page.
+    #[serde(default = "default_max_redirects")]
+    pub max_redirects: usize,
+    /// Back off when a host answers 429/503 (honouring `Retry-After`), then
+    /// speed back up as it recovers.
+    #[serde(default = "default_true")]
+    pub auto_throttle: bool,
+    /// Minimum delay between requests to one host, in milliseconds. A larger
+    /// robots.txt `Crawl-delay` for our user-agent wins.
+    #[serde(default)]
+    pub delay_ms: u64,
+    /// Run the agent-readiness checks (AI bot access, Markdown for Agents,
+    /// discovery files). A handful of extra requests to the start host.
+    #[serde(default = "default_true")]
+    pub agent_checks: bool,
+    /// Agent-readiness edge probe: re-request the start page with AI
+    /// crawler user-agent strings to spot WAF blocks. Off by default.
+    #[serde(default)]
+    pub probe_bots: bool,
+    /// Turn rules off or change their severity.
+    #[serde(default, skip_serializing_if = "RuleOverrides::is_empty")]
+    pub rules: RuleOverrides,
 }
 
 /// A host/path exclusion rule: a substring match by default, or a regular
@@ -198,6 +233,14 @@ impl CrawlConfig {
             render_wait_ms: default_render_wait(),
             render_js: None,
             vitals_sample_pages: 0,
+            allowed_hosts: Vec::new(),
+            strict_scope: false,
+            max_redirects: default_max_redirects(),
+            auto_throttle: true,
+            delay_ms: 0,
+            agent_checks: true,
+            probe_bots: false,
+            rules: RuleOverrides::default(),
         }
     }
 }
@@ -206,6 +249,16 @@ impl CrawlConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Redirect {
+    pub from: String,
+    pub to: String,
+    pub status: u16,
+}
+
+/// A redirect that pointed outside the crawl's allowed hosts and was not
+/// followed (see `CrawlConfig::allowed_hosts` / `strict_scope`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RedirectBlocked {
     pub from: String,
     pub to: String,
     pub status: u16,
@@ -244,6 +297,9 @@ pub struct Page {
     pub final_url: String,
     pub status: u16,
     pub redirect_chain: Vec<Redirect>,
+    /// A redirect to a host outside the crawl scope that was not followed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub redirect_blocked: Option<RedirectBlocked>,
     pub content_type: Option<String>,
     pub response_time_ms: u64,
     pub size_bytes: usize,
@@ -658,7 +714,9 @@ pub enum Category {
     StructuredData,
     Accessibility,
     Geo,
-    /// User-defined checks from an attached rule pack (Pro feature).
+    /// Agent-readiness: AI crawler access and agent discovery.
+    Agent,
+    /// User-defined checks from an attached rule pack.
     Custom,
 }
 
@@ -682,6 +740,7 @@ impl Category {
             Category::StructuredData => "Structured Data",
             Category::Accessibility => "Accessibility",
             Category::Geo => "Generative Engine Optimization",
+            Category::Agent => "Agent Readiness",
             Category::Custom => "Custom rules",
         }
     }
@@ -737,6 +796,10 @@ pub struct Summary {
     /// from health — a11y issues don't drag down the technical-SEO score.
     #[serde(default)]
     pub a11y_score: u8,
+    /// Agent-readiness score, 0–100: can AI crawlers and agents reach and
+    /// use the site. Reported separately from health and GEO.
+    #[serde(default)]
+    pub agent_score: u8,
     pub avg_response_ms: u64,
     pub indexable_pages: usize,
     pub duplicate_pages: usize,
@@ -848,6 +911,47 @@ pub struct CrawlResult {
     /// carried in the report so the UI can explain why/how-to-fix.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub custom_rules: Vec<RuleInfo>,
+    /// Agent-readiness facts (AI bot access, Markdown for Agents, discovery
+    /// files) behind `summary.agentScore`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<crate::agent::AgentReadiness>,
+    /// Report format version. `1` for crawlie 1.x; absent in older reports.
+    #[serde(default)]
+    pub schema_version: u32,
+}
+
+/// The report format version this build writes.
+pub const SCHEMA_VERSION: u32 = 1;
+
+/// Per-project rule tuning: turn rules off or change their severity.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuleOverrides {
+    /// Rule ids to drop from the report.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub disable: Vec<String>,
+    /// Rule id -> severity to report it at.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub severity: std::collections::BTreeMap<String, Severity>,
+}
+
+impl RuleOverrides {
+    pub fn is_empty(&self) -> bool {
+        self.disable.is_empty() && self.severity.is_empty()
+    }
+
+    /// Apply to a finished issue list, in place.
+    pub fn apply(&self, issues: &mut Vec<Issue>) {
+        if self.is_empty() {
+            return;
+        }
+        issues.retain(|i| !self.disable.iter().any(|d| d == &i.rule));
+        for i in issues.iter_mut() {
+            if let Some(s) = self.severity.get(&i.rule) {
+                i.severity = *s;
+            }
+        }
+    }
 }
 
 /// One row of the compact page index emitted for out-of-core crawls: the

@@ -4,12 +4,12 @@
     "name": "Spronta",
     "url": "https://spronta.com"
   },
-  "description": "Open-source SEO tooling by Spronta.",
+  "description": "Crawlie: the free, open-source SEO + GEO crawler.",
   "plugins": [
     {
       "name": "crawlie",
       "source": "./",
-      "description": "Turn your agent into an SEO team: crawl any site, catch broken links, redirect chains, missing metadata, thin content, and AI-search (GEO) gaps — then get a prioritized fix list and diff crawls to prove the fixes landed. Runs on Crawlie Cloud: sign in and go, nothing to install."
+      "description": "Turn your agent into an SEO team: crawl any site, catch broken links, redirect chains, missing metadata, thin content, and AI-search (GEO) gaps, then get a prioritized fix list and diff crawls to prove the fixes landed. Runs entirely on your machine: no account, no API key."
     }
   ]
 }

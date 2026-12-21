@@ -44,6 +44,10 @@ entries! {
         "A 3xx adds a round-trip before the real content loads and dilutes link signals slightly. A few are fine; many internal links to redirects add up.",
         "Update internal links to point straight at the final destination URL so crawlers and users skip the hop.",
         "Slower loads and minor signal dilution across the site.";
+    "redirect-out-of-scope" => "Redirect Outside Crawl Scope", Response, Notice,
+        "This URL redirects to a host outside the crawl's allowed hosts. With strict scope on, crawlie records the redirect but never sends a request to the other host, so the destination wasn't audited.",
+        "If the destination should be part of this audit, add its host with --allow-host. If it shouldn't be redirecting off-site, point the redirect (or the link to it) at the right on-site URL.",
+        "Nothing breaks on its own, but links that leave your site through a redirect can lose visitors and pass authority elsewhere.";
     "redirect-chain" => "Redirect Chain", Response, Warning,
         "Multiple hops (A→B→C) compound latency and risk a hop breaking. Some crawlers stop following after a few redirects, abandoning the final page.",
         "Collapse the chain so the first URL redirects directly to the final destination in a single hop.",
@@ -647,6 +651,39 @@ entries! {
         "Landmarks like <main>, <article>, and a clean heading outline help machines isolate the main content from navigation and boilerplate.",
         "Wrap primary content in <main>/<article>, and use a logical H1→H2→H3 outline.",
         "Harder for engines to separate content from chrome, lowering extraction quality.";
+    // ---- Agent readiness ----
+    "agent-ai-search-bot-blocked" => "AI Search Crawler Blocked by robots.txt", Agent, Warning,
+        "robots.txt stops an AI search or assistant crawler (such as OAI-SearchBot, ChatGPT-User, ClaudeBot or PerplexityBot) from fetching your pages. These crawlers fetch pages to answer questions and cite sources, so a block makes the site invisible to that assistant. Blocks like this are often accidental: a blanket `User-agent: *` rule, or a copied \"block AI bots\" snippet.",
+        "Add a group for the crawler that allows it, for example `User-agent: OAI-SearchBot` followed by `Allow: /`. Keep training crawlers (GPTBot, Google-Extended, CCBot) blocked if that is your policy; they are separate tokens.",
+        "The assistant can't read or cite your pages, so you lose AI search visibility and referral traffic.";
+    "agent-ai-search-bot-partial" => "AI Search Crawler Blocked From Some Pages", Agent, Notice,
+        "robots.txt allows this AI search crawler in general but disallows some of the pages crawlie found. Path rules often catch more than intended, such as pricing or docs sections.",
+        "Check the Disallow rules that apply to this crawler (its own group, or `*` when it has none) and narrow any that cover pages you want cited.",
+        "The blocked pages can't be quoted or cited by that assistant.";
+    "agent-ai-training-bot-blocked" => "AI Training Crawler Blocked", Agent, Good,
+        "robots.txt blocks a crawler that only collects AI training data (such as GPTBot, Google-Extended or CCBot). That is a legitimate policy choice and doesn't affect AI search visibility, so crawlie reports it for information only.",
+        "Nothing to fix. If you want your content used for training, allow the crawler's token in robots.txt.",
+        "None for search or citations; it only controls training use.";
+    "agent-bot-blocked-at-edge" => "AI Crawler Refused at the Edge", Agent, Warning,
+        "With the edge probe on (--probe-bots), crawlie requested the start page with an AI crawler's user-agent and got a refusal or challenge (401, 403, 429, 503, or a Cloudflare mitigation) where a normal request succeeded. Bot protection and WAF rules often block AI crawlers even when robots.txt allows them. The probe only sees user-agent rules: real crawlers are verified by IP, so a clean result doesn't prove access.",
+        "Review your CDN or WAF bot settings (for example Cloudflare's AI crawler controls, Vercel Firewall, Akamai or DataDome) and allow the AI search crawlers you want, ideally by their verified IP ranges.",
+        "AI assistants can't fetch the site even though robots.txt allows them.";
+    "agent-no-markdown" => "No Markdown for Agents", Agent, Notice,
+        "The start page doesn't answer `Accept: text/markdown` with a Markdown version. Agents increasingly ask for Markdown because it is smaller and cleaner than HTML, which makes your content cheaper and more accurate for them to use.",
+        "Serve Markdown when a request sends `Accept: text/markdown` (Cloudflare offers this as Markdown for Agents; most frameworks can render a Markdown view of a page).",
+        "Agents fall back to parsing HTML, which costs them more and loses structure.";
+    "agent-no-content-signals" => "No Content Signals in robots.txt", Agent, Notice,
+        "robots.txt doesn't declare Content Signals, the `Content-Signal:` line that says how your content may be used: `search`, `ai-input` (used to answer a question) and `ai-train`. Without it, crawlers have to guess your preferences.",
+        "Add a line under `User-agent: *`, for example `Content-Signal: search=yes, ai-input=yes, ai-train=no`.",
+        "Your usage preferences go unstated, so well-behaved agents can't follow them.";
+    "agent-no-link-header" => "No Link Header on the Home Page", Agent, Notice,
+        "The start page sends no RFC 8288 `Link` header. Link headers let agents discover machine-readable resources (an API catalog, a Markdown version, a sitemap) without parsing HTML.",
+        "Send a `Link` header from the home page that points at your discovery resources, for example `Link: </.well-known/api-catalog>; rel=\"api-catalog\"`.",
+        "Agents have to parse HTML or guess paths to find what you offer.";
+    "agent-no-discovery" => "No Agent Discovery Files", Agent, Notice,
+        "None of the well-known agent discovery files exist: `/.well-known/api-catalog` (RFC 9727), `/.well-known/mcp/server-card.json`, `/.well-known/agent-skills/index.json`, `/.well-known/http-message-signatures-directory` (Web Bot Auth), or OAuth discovery metadata. This only matters if the site offers APIs, tools or sign-in that agents could use.",
+        "If you offer an API, an MCP server or agent skills, publish the matching discovery file so agents can find and use them. Content-only sites can ignore this.",
+        "Agents can read your pages but can't find or use your services.";
     "geo-no-llms-txt" => "GEO: No llms.txt", Geo, Notice,
         "An /llms.txt file is an emerging standard that tells AI engines which content matters most and how to use it — the robots.txt of the generative-search era. Sites that publish one make it easier for assistants to find and cite the right pages.",
         "Add an /llms.txt at your site root: a short Markdown file listing your key pages and a one-line description of the site, with links to the most important content (and optionally full-text .md versions).",

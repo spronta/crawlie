@@ -7,7 +7,7 @@
 //! 3. **Repo**     — `<repo>/.crawlie/<name>.crawlie`, committed with the site.
 //!
 //! A repo pack shadows a global one of the same name, which shadows the
-//! built-in. The same packs you commit are what CI and Crawlie Cloud run.
+//! built-in. The same packs you commit are what CI runs.
 //!
 //! The resolver takes explicit directories so the core engine stays pure and
 //! testable — the CLI supplies `~/.crawlie/packs` and the discovered repo dir.

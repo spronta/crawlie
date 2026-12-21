@@ -275,11 +275,7 @@ impl InsightsAcc {
             title: "Content".into(),
             total: html,
             bars: vec![
-                seg(
-                    "Unique",
-                    html.saturating_sub(self.dupes + self.thin),
-                    Good,
-                ),
+                seg("Unique", html.saturating_sub(self.dupes + self.thin), Good),
                 seg("Thin (<200 words)", self.thin, Warn),
                 seg("Duplicate", self.dupes, Bad),
             ],
@@ -402,7 +398,10 @@ mod tests {
     }
 
     fn card<'a>(cards: &'a [Breakdown], title: &str) -> &'a Breakdown {
-        cards.iter().find(|c| c.title == title).expect("card exists")
+        cards
+            .iter()
+            .find(|c| c.title == title)
+            .expect("card exists")
     }
 
     fn count(card: &Breakdown, label: &str) -> usize {
@@ -456,10 +455,7 @@ mod tests {
 
     #[test]
     fn streaming_matches_batch() {
-        let pages = vec![
-            page("https://a.com/", 200),
-            page("https://a.com/gone", 500),
-        ];
+        let pages = vec![page("https://a.com/", 200), page("https://a.com/gone", 500)];
         let mut acc = InsightsAcc::default();
         for p in &pages {
             acc.add(p);

@@ -180,7 +180,8 @@ impl PageStore {
                 .map_err(ioerr)?;
             for link in &page.internal_links {
                 let anchor = anchors.get(link.as_str()).copied().unwrap_or("");
-                stmt.execute(params![id, norm(link), anchor]).map_err(ioerr)?;
+                stmt.execute(params![id, norm(link), anchor])
+                    .map_err(ioerr)?;
             }
         }
         Ok(id as usize)

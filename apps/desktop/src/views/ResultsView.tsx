@@ -814,6 +814,20 @@ function Overview({
             <span className="d">WCAG conformance — accessible names, labels, zoom and heading order. Scored apart from SEO.</span>
           </div>
         </div>
+        {result.agent && (
+          <div className="card score-card">
+            <ScoreRing value={result.agent.score} caption="AGENT" />
+            <div className="meta">
+              <span className="t">Agent Readiness</span>
+              <span className="d">
+                {result.agent.bots.filter((b) => b.tier === "retrieval" && b.robots === "allowed" && b.edge !== "blocked").length}
+                /{result.agent.bots.filter((b) => b.tier === "retrieval").length} AI search crawlers allowed · Markdown{" "}
+                {result.agent.markdownForAgents ? "served" : "not served"} · Content Signals{" "}
+                {result.agent.contentSignals ? "set" : "not set"}.
+              </span>
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="stats">

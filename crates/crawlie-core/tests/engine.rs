@@ -84,12 +84,32 @@ fn extracts_search_passages_from_semantic_content_and_faq_schema() {
     </body></html>"##;
     let url = Url::parse("https://example.com/help/billing").unwrap();
     let p = parse_html(html, &url, "example.com", &[]);
-    assert!(p.search_text.as_deref().unwrap_or("").contains("Cancel from workspace settings"));
-    assert!(!p.search_text.as_deref().unwrap_or("").contains("navigation chrome"));
-    assert_eq!(p.headings, vec!["Billing", "How do I cancel?", "Cancellation details"]);
-    assert!(p.search_sections.iter().any(|s| s.anchor.as_deref() == Some("cancel") && s.text.contains("workspace settings")));
-    assert!(p.search_sections.iter().any(|s| s.kind.as_deref() == Some("faq") && s.text.contains("billing period")));
-    assert!(p.breadcrumbs.iter().any(|b| b.contains("Home Docs Billing")));
+    assert!(p
+        .search_text
+        .as_deref()
+        .unwrap_or("")
+        .contains("Cancel from workspace settings"));
+    assert!(!p
+        .search_text
+        .as_deref()
+        .unwrap_or("")
+        .contains("navigation chrome"));
+    assert_eq!(
+        p.headings,
+        vec!["Billing", "How do I cancel?", "Cancellation details"]
+    );
+    assert!(p
+        .search_sections
+        .iter()
+        .any(|s| s.anchor.as_deref() == Some("cancel") && s.text.contains("workspace settings")));
+    assert!(p
+        .search_sections
+        .iter()
+        .any(|s| s.kind.as_deref() == Some("faq") && s.text.contains("billing period")));
+    assert!(p
+        .breadcrumbs
+        .iter()
+        .any(|b| b.contains("Home Docs Billing")));
 }
 
 #[test]
@@ -147,6 +167,7 @@ fn ok_page(url: &str) -> Page {
         final_url: url.into(),
         status: 200,
         redirect_chain: vec![],
+        redirect_blocked: None,
         content_type: Some("text/html".into()),
         response_time_ms: 100,
         size_bytes: 1000,
@@ -302,6 +323,7 @@ fn custom_issues_merge_into_summary_and_scores() {
         health_score: 100,
         geo_score: 0,
         a11y_score: 0,
+        agent_score: 0,
         avg_response_ms: 0,
         indexable_pages: 1,
         duplicate_pages: 0,
@@ -326,6 +348,8 @@ fn custom_issues_merge_into_summary_and_scores() {
         favicon: None,
         started_at: 0,
         custom_rules: vec![],
+        agent: None,
+        schema_version: 1,
     };
     let before_health = crawlie_core::scoring::health_score(&result.pages, &result.issues);
     result.summary.health_score = before_health;
@@ -865,6 +889,8 @@ fn recompute_heals_stale_scores_from_signals() {
     let mut result = CrawlResult {
         config: CrawlConfig::new("https://example.com"),
         custom_rules: vec![],
+        agent: None,
+        schema_version: 1,
         pages: vec![page],
         issues: vec![],
         broken_links: Vec::new(),
@@ -877,6 +903,7 @@ fn recompute_heals_stale_scores_from_signals() {
             health_score: 0,
             geo_score: 8,
             a11y_score: 100,
+            agent_score: 0,
             avg_response_ms: 0,
             indexable_pages: 1,
             duplicate_pages: 0,

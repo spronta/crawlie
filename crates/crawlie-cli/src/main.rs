@@ -9,7 +9,7 @@ use crawlie_core::{
     all_rules, crawl, crawl_to_store, report_html, rule_info, top_fixes, CancelToken, CrawlConfig,
     CrawlMode, CrawlResult, Extractor, PageStore, ReportStore, Severity, UrlFilter,
 };
-mod auth;
+mod project;
 mod update;
 
 use crawlie_rules::{Ledger, Resolver, SLOP_DEFAULT_SRC};
@@ -21,7 +21,7 @@ use std::process::ExitCode;
 #[command(
     name = "crawlie",
     version,
-    about = "Fast OSS SEO + GEO crawler by Spronta"
+    about = "Fast, free, open-source SEO + GEO crawler"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -34,6 +34,10 @@ enum Command {
     Crawl(CrawlArgs),
     /// Audit one or more specific URLs (no crawling).
     Audit(AuditArgs),
+    /// Agent readiness for one page: which AI crawlers may fetch it, what an
+    /// AI fetcher that doesn't run JavaScript sees, and the agent discovery
+    /// files the site offers.
+    Agent(AgentArgs),
     /// Run a deterministic content rule pack (slop / brand) over a site or text.
     Slop(SlopArgs),
     /// Scaffold a repo-level `.crawlie/` directory with a starter slop pack.
@@ -60,29 +64,82 @@ enum Command {
     Gsc(GscArgs),
     /// Inspect a streamed crawl database (created with `crawl --store <path>`).
     Store(StoreArgs),
-    /// Sign in to Crawlie Cloud (opens your browser).
-    Login(LoginArgs),
-    /// Sign out of Crawlie Cloud and remove the local token.
-    Logout,
-    /// Show the signed-in Crawlie Cloud account.
-    Whoami,
 }
 
 #[derive(Parser)]
 struct CrawlArgs {
-    /// Seed URL to crawl.
-    url: String,
-    #[arg(long, default_value_t = 500)]
-    max_pages: usize,
-    #[arg(long, default_value_t = 16)]
-    max_depth: usize,
-    #[arg(long, short = 'c', default_value_t = 16)]
-    concurrency: usize,
-    #[arg(long, default_value_t = 15)]
-    timeout: u64,
-    /// Skip HEAD-checking external/uncrawled links.
+    /// Seed URL to crawl. Optional when `crawlie.toml` sets `url`.
+    url: Option<String>,
+    /// Cap on pages fetched [default: 500]
     #[arg(long)]
-    no_external: bool,
+    max_pages: Option<usize>,
+    /// Max click depth from the seed [default: 16]
+    #[arg(long)]
+    max_depth: Option<usize>,
+    /// Parallel requests [default: 16]
+    #[arg(long, short = 'c')]
+    concurrency: Option<usize>,
+    /// Per-request timeout in seconds [default: 15]
+    #[arg(long)]
+    timeout: Option<u64>,
+    /// Project file to read instead of the nearest `crawlie.toml`.
+    #[arg(long, value_name = "PATH")]
+    config: Option<PathBuf>,
+    /// Ignore any `crawlie.toml`.
+    #[arg(long)]
+    no_config: bool,
+    /// Only send requests to these hosts (repeatable; `*.example.com` matches
+    /// the domain and its subdomains). Redirects elsewhere are recorded, never
+    /// followed. Implies strict scope.
+    #[arg(long = "allow-host", value_name = "HOST")]
+    allow_host: Vec<String>,
+    /// Keep every request on the start host (plus any --allow-host): pages,
+    /// every redirect hop, robots.txt, sitemaps and link checks.
+    #[arg(long)]
+    strict_scope: bool,
+    /// Maximum redirect hops followed per page [default: 10]
+    #[arg(long, value_name = "N")]
+    max_redirects: Option<usize>,
+    /// Don't back off when a host answers 429/503.
+    #[arg(long)]
+    no_auto_throttle: bool,
+    /// Minimum delay between requests to one host, in milliseconds. A larger
+    /// robots.txt Crawl-delay wins.
+    #[arg(long, value_name = "MS")]
+    delay: Option<u64>,
+    /// Agent readiness: also request the start page with AI crawler
+    /// user-agents to spot WAF blocks. Sends non-standard user-agent strings.
+    #[arg(long)]
+    probe_bots: bool,
+    /// Skip the agent-readiness checks.
+    #[arg(long)]
+    no_agent_checks: bool,
+    /// Drop a rule from the report (repeatable).
+    #[arg(long = "disable-rule", value_name = "RULE")]
+    disable_rule: Vec<String>,
+    /// Report a rule at another severity: `RULE=error|warning|notice|good`
+    /// (repeatable).
+    #[arg(long = "rule-severity", value_name = "RULE=SEV")]
+    rule_severity: Vec<String>,
+    /// Also write a Markdown report to PATH (for CI job summaries and PR
+    /// comments), whatever --format is.
+    #[arg(long, value_name = "PATH")]
+    markdown_summary: Option<String>,
+    /// Exit non-zero if the health score is below N.
+    #[arg(long, value_name = "N")]
+    min_health: Option<u8>,
+    /// Exit non-zero if the GEO score is below N.
+    #[arg(long, value_name = "N")]
+    min_geo: Option<u8>,
+    /// Exit non-zero if the accessibility score is below N.
+    #[arg(long, value_name = "N")]
+    min_a11y: Option<u8>,
+    /// Exit non-zero if the agent-readiness score is below N.
+    #[arg(long, value_name = "N")]
+    min_agent: Option<u8>,
+    /// Skip HEAD-checking external/uncrawled links.
+    #[arg(long, alias = "no-external")]
+    no_external_checks: bool,
     /// Ignore robots.txt.
     #[arg(long)]
     no_robots: bool,
@@ -111,8 +168,9 @@ struct CrawlArgs {
     /// Exclude discovered URLs whose path matches this regex (repeatable).
     #[arg(long = "exclude-path-regex", value_name = "RE")]
     exclude_path_regex: Vec<String>,
-    #[arg(long, value_enum, default_value_t = Format::Json)]
-    format: Format,
+    /// Output format [default: pretty in a terminal, json when piped or with -o]
+    #[arg(long, value_enum)]
+    format: Option<Format>,
     #[arg(long, value_enum)]
     severity: Option<Sev>,
     /// Write output to a file instead of stdout.
@@ -156,10 +214,22 @@ struct CrawlArgs {
     #[arg(long, value_name = "PATH")]
     store: Option<String>,
     /// Exit non-zero if findings at or above this severity exist.
-    #[arg(long, value_enum, default_value_t = FailOn::None)]
-    fail_on: FailOn,
+    #[arg(long, value_enum)]
+    fail_on: Option<FailOn>,
     #[arg(long, short = 'q')]
     quiet: bool,
+}
+
+#[derive(Parser)]
+struct AgentArgs {
+    /// The page to check.
+    url: String,
+    /// Also request the page with AI crawler user-agents to spot WAF blocks.
+    #[arg(long)]
+    probe_bots: bool,
+    /// `pretty` (default) or `json`.
+    #[arg(long, value_enum, default_value_t = Format::Pretty)]
+    format: Format,
 }
 
 #[derive(Parser)]
@@ -171,15 +241,11 @@ struct AuditArgs {
     format: Format,
     #[arg(long, short = 'o')]
     output: Option<String>,
+    /// Agent readiness: also request the page with AI crawler user-agents.
+    #[arg(long)]
+    probe_bots: bool,
     #[arg(long, short = 'q')]
     quiet: bool,
-}
-
-#[derive(Parser)]
-struct LoginArgs {
-    /// Print the URL + code instead of auto-opening a browser.
-    #[arg(long)]
-    no_browser: bool,
 }
 
 #[derive(Parser)]
@@ -323,6 +389,8 @@ enum Format {
     Pretty,
     Csv,
     Html,
+    /// A Markdown report, for pull-request comments and CI summaries.
+    Markdown,
     /// Print the HTML report to PDF via headless Chrome (requires a
     /// Chrome/Chromium/Edge install).
     Pdf,
@@ -368,6 +436,7 @@ async fn main() -> ExitCode {
     let code = match cli.command {
         Command::Crawl(a) => run_crawl(a).await,
         Command::Audit(a) => run_audit(a).await,
+        Command::Agent(a) => run_agent(a).await,
         Command::Slop(a) => run_slop(a).await,
         Command::Init => run_init(),
         Command::Pack(a) => run_pack(a),
@@ -378,9 +447,6 @@ async fn main() -> ExitCode {
         Command::Gsc(a) => analyze_gsc(a),
         Command::Diff(a) => diff_reports(a),
         Command::Store(a) => show_store(a),
-        Command::Login(a) => ExitCode::from(auth::run_login(a.no_browser).await),
-        Command::Logout => ExitCode::from(auth::run_logout().await),
-        Command::Whoami => ExitCode::from(auth::run_whoami().await),
         Command::Update(_) => unreachable!("handled above"),
     };
     // Best-effort, interactive-human-only nudge. Never touches stdout.
@@ -420,31 +486,318 @@ async fn run_crawl(a: CrawlArgs) -> ExitCode {
             )
             .collect()
     };
-    let config = CrawlConfig {
-        mode: CrawlMode::Site,
-        max_pages: a.max_pages,
-        max_depth: a.max_depth,
-        concurrency: a.concurrency,
-        timeout_secs: a.timeout,
-        check_external: !a.no_external,
-        respect_robots: !a.no_robots,
-        use_sitemap: !a.no_sitemap,
-        resolve_host: !a.no_resolve_host,
-        include: a.include,
-        exclude: a.exclude,
-        exclude_hosts: filters(a.exclude_host, a.exclude_host_regex),
-        exclude_paths: filters(a.exclude_path, a.exclude_path_regex),
-        extract,
-        render: a.render,
-        render_wait_ms: a.render_wait,
-        render_js: a.render_js.clone(),
-        ..CrawlConfig::new(&a.url)
+    // Defaults <- crawlie.toml <- flags.
+    let project = if a.no_config {
+        None
+    } else {
+        match project::load(a.config.as_deref()) {
+            Ok(p) => p,
+            Err(e) => {
+                eprintln!("crawlie: {e}");
+                return ExitCode::from(2);
+            }
+        }
     };
+    let url = match a
+        .url
+        .clone()
+        .or_else(|| project.as_ref().and_then(|(_, f)| f.url.clone()))
+    {
+        Some(u) => u,
+        None => {
+            eprintln!("crawlie: give a URL to crawl, or set `url` in crawlie.toml");
+            return ExitCode::from(2);
+        }
+    };
+    let mut config = CrawlConfig::new(&url);
+    let mut packs: Vec<String> = Vec::new();
+    let mut ci = project::CiSection::default();
+    if let Some((path, file)) = &project {
+        if let Err(e) = file.apply(&mut config) {
+            eprintln!("crawlie: {e}");
+            return ExitCode::from(2);
+        }
+        packs.extend(file.crawl.packs.clone().unwrap_or_default());
+        ci = file.ci.clone();
+        if !a.quiet {
+            eprintln!("  using {}", path.display());
+        }
+    }
+    config.mode = CrawlMode::Site;
+    if let Some(v) = a.max_pages {
+        config.max_pages = v;
+    }
+    if let Some(v) = a.max_depth {
+        config.max_depth = v;
+    }
+    if let Some(v) = a.concurrency {
+        config.concurrency = v;
+    }
+    if let Some(v) = a.timeout {
+        config.timeout_secs = v;
+    }
+    if let Some(v) = a.max_redirects {
+        config.max_redirects = v;
+    }
+    if let Some(v) = a.delay {
+        config.delay_ms = v;
+    }
+    if a.no_external_checks {
+        config.check_external = false;
+    }
+    if a.no_robots {
+        config.respect_robots = false;
+    }
+    if a.no_sitemap {
+        config.use_sitemap = false;
+    }
+    if a.no_resolve_host {
+        config.resolve_host = false;
+    }
+    if a.no_auto_throttle {
+        config.auto_throttle = false;
+    }
+    if a.no_agent_checks {
+        config.agent_checks = false;
+    }
+    if a.probe_bots {
+        config.probe_bots = true;
+    }
+    if a.strict_scope {
+        config.strict_scope = true;
+    }
+    config.allowed_hosts.extend(a.allow_host.iter().cloned());
+    config.include.extend(a.include.iter().cloned());
+    config.exclude.extend(a.exclude.iter().cloned());
+    config.exclude_hosts.extend(filters(
+        a.exclude_host.clone(),
+        a.exclude_host_regex.clone(),
+    ));
+    config.exclude_paths.extend(filters(
+        a.exclude_path.clone(),
+        a.exclude_path_regex.clone(),
+    ));
+    config.extract = extract;
+    if a.render {
+        config.render = true;
+    }
+    config.render_wait_ms = a.render_wait;
+    config.render_js = a.render_js.clone();
+    config.rules.disable.extend(a.disable_rule.iter().cloned());
+    for spec in &a.rule_severity {
+        let Some((rule, sev)) = spec.split_once('=') else {
+            eprintln!("crawlie: --rule-severity expects RULE=SEVERITY, got '{spec}'");
+            return ExitCode::from(2);
+        };
+        match project::parse_severity(sev) {
+            Ok(s) => {
+                config.rules.severity.insert(rule.trim().to_string(), s);
+            }
+            Err(e) => {
+                eprintln!("crawlie: --rule-severity {spec}: {e}");
+                return ExitCode::from(2);
+            }
+        }
+    }
+    packs.extend(a.pack.iter().cloned());
+
+    let fail_on = match a.fail_on {
+        Some(f) => f,
+        None => {
+            match ci.fail_on.as_deref() {
+                Some("error") => FailOn::Error,
+                Some("warning") => FailOn::Warning,
+                Some("none") | None => FailOn::None,
+                Some(other) => {
+                    eprintln!("crawlie: ci.fail_on must be \"error\", \"warning\" or \"none\", got '{other}'");
+                    return ExitCode::from(2);
+                }
+            }
+        }
+    };
+    let gates = Gates {
+        markdown_summary: a.markdown_summary.clone(),
+        fail_on,
+        min_health: a.min_health.or(ci.min_health),
+        min_geo: a.min_geo.or(ci.min_geo),
+        min_a11y: a.min_a11y.or(ci.min_a11y),
+        min_agent: a.min_agent.or(ci.min_agent),
+    };
+    let format = a
+        .format
+        .unwrap_or_else(|| default_format(a.output.is_some()));
     let min = a.severity.map(sev_rank);
     execute(
-        config, a.format, min, a.output, a.save, a.store, a.fail_on, a.quiet, &a.pack,
+        config, format, min, a.output, a.save, a.store, gates, a.quiet, &packs,
     )
     .await
+}
+
+/// Pretty in an interactive terminal; JSON when stdout is piped or a file
+/// is written, so scripts and agents keep getting a clean machine stream.
+fn default_format(to_file: bool) -> Format {
+    use std::io::IsTerminal;
+    if !to_file && std::io::stdout().is_terminal() {
+        Format::Pretty
+    } else {
+        Format::Json
+    }
+}
+
+/// CI exit-code gates, plus the optional extra Markdown report.
+#[derive(Clone)]
+struct Gates {
+    markdown_summary: Option<String>,
+    fail_on: FailOn,
+    min_health: Option<u8>,
+    min_geo: Option<u8>,
+    min_a11y: Option<u8>,
+    min_agent: Option<u8>,
+}
+
+impl Gates {
+    fn none() -> Self {
+        Gates {
+            markdown_summary: None,
+            fail_on: FailOn::None,
+            min_health: None,
+            min_geo: None,
+            min_a11y: None,
+            min_agent: None,
+        }
+    }
+
+    /// Reasons the result fails the gates (empty = pass).
+    fn failures(&self, r: &CrawlResult) -> Vec<String> {
+        let s = &r.summary;
+        let mut out = Vec::new();
+        match self.fail_on {
+            FailOn::None => {}
+            FailOn::Error if s.errors > 0 => out.push(format!("{} errors", s.errors)),
+            FailOn::Warning if s.errors + s.warnings > 0 => {
+                out.push(format!("{} errors, {} warnings", s.errors, s.warnings))
+            }
+            _ => {}
+        }
+        let mut min = |name: &str, want: Option<u8>, got: u8| {
+            if let Some(w) = want {
+                if got < w {
+                    out.push(format!("{name} {got} is below {w}"));
+                }
+            }
+        };
+        min("health", self.min_health, s.health_score);
+        min("GEO", self.min_geo, s.geo_score);
+        min("accessibility", self.min_a11y, s.a11y_score);
+        min("agent readiness", self.min_agent, s.agent_score);
+        out
+    }
+}
+
+async fn run_agent(a: AgentArgs) -> ExitCode {
+    use crawlie_core::agent::{BotTier, EdgeAccess, RobotsAccess};
+    let config = CrawlConfig {
+        mode: CrawlMode::Page,
+        max_depth: 0,
+        check_external: false,
+        probe_bots: a.probe_bots,
+        ..CrawlConfig::new(&a.url)
+    };
+    let r = match crawl(config, |_| {}, CancelToken::new()).await {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("crawlie: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    let Some(agent) = r.agent.as_ref() else {
+        eprintln!("crawlie: no agent report");
+        return ExitCode::from(2);
+    };
+    let page = r.pages.first();
+    if matches!(a.format, Format::Json) {
+        let v = serde_json::json!({
+            "url": r.config.url,
+            "agentScore": r.summary.agent_score,
+            "agent": agent,
+            "page": page.map(|p| serde_json::json!({
+                "status": p.status,
+                "title": p.title,
+                "h1": p.h1.first(),
+                "wordCount": p.word_count,
+                "text": p.text.as_deref().map(|t| truncate(t, 2000)),
+            })),
+            "issues": r.issues.iter().filter(|i| i.category == crawlie_core::types::Category::Agent).collect::<Vec<_>>(),
+        });
+        println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
+        return ExitCode::SUCCESS;
+    }
+    let yn = |b: bool| if b { "yes" } else { "no" };
+    println!("\n  crawlie agent · {}", r.config.url);
+    println!("  {}", "─".repeat(54));
+    println!("  Agent readiness {}/100\n", r.summary.agent_score);
+    println!(
+        "  AI crawlers (robots.txt{})",
+        if agent.probed { " + edge probe" } else { "" }
+    );
+    for tier in [BotTier::Retrieval, BotTier::Training] {
+        println!(
+            "    {}",
+            match tier {
+                BotTier::Retrieval => "Search and assistants",
+                BotTier::Training => "Training only",
+            }
+        );
+        for b in agent.bots.iter().filter(|b| b.tier == tier) {
+            let robots = match b.robots {
+                RobotsAccess::Allowed => "allowed",
+                RobotsAccess::Partial => "some pages blocked",
+                RobotsAccess::Blocked => "blocked",
+            };
+            let edge = match (b.edge, b.edge_status) {
+                (Some(EdgeAccess::Blocked), Some(s)) => format!(" · edge: refused ({s})"),
+                (Some(EdgeAccess::Served), _) => " · edge: served".to_string(),
+                (Some(EdgeAccess::Unknown), _) => " · edge: unknown".to_string(),
+                _ => String::new(),
+            };
+            println!("      {:<20} {:<10} {robots}{edge}", b.name, b.operator);
+        }
+    }
+    if agent.probed {
+        println!(
+            "    (the edge probe only sees user-agent rules; real crawlers are verified by IP)"
+        );
+    }
+    println!();
+    println!("  Markdown for Agents   {}", yn(agent.markdown_for_agents));
+    println!("  Content Signals       {}", yn(agent.content_signals));
+    println!("  Link header           {}", yn(agent.link_header));
+    println!("  API catalog           {}", yn(agent.api_catalog));
+    println!("  MCP server card       {}", yn(agent.mcp_server_card));
+    println!("  Agent skills index    {}", yn(agent.agent_skills));
+    println!("  Web Bot Auth keys     {}", yn(agent.web_bot_auth));
+    println!("  OAuth discovery       {}", yn(agent.oauth_discovery));
+    if let Some(p) = page {
+        println!(
+            "\n  What a fetcher without JavaScript sees (HTTP {})",
+            p.status
+        );
+        println!("    title  {}", p.title.as_deref().unwrap_or("(none)"));
+        println!(
+            "    h1     {}",
+            p.h1.first().map(String::as_str).unwrap_or("(none)")
+        );
+        println!("    words  {}", p.word_count);
+        if let Some(t) = p.text.as_deref() {
+            let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
+            println!("    text   {}", truncate(&t, 240));
+        }
+        if p.word_count < 50 {
+            println!("    → very little text without JavaScript; try `crawlie crawl --render` to compare");
+        }
+    }
+    println!();
+    ExitCode::SUCCESS
 }
 
 async fn run_audit(a: AuditArgs) -> ExitCode {
@@ -458,6 +811,7 @@ async fn run_audit(a: AuditArgs) -> ExitCode {
         mode,
         urls,
         max_depth: 0,
+        probe_bots: a.probe_bots,
         ..CrawlConfig::new(&first)
     };
     execute(
@@ -467,7 +821,7 @@ async fn run_audit(a: AuditArgs) -> ExitCode {
         a.output,
         false,
         None,
-        FailOn::None,
+        Gates::none(),
         a.quiet,
         &[],
     )
@@ -897,7 +1251,7 @@ async fn execute(
     output: Option<String>,
     save: bool,
     store: Option<String>,
-    fail_on: FailOn,
+    gates: Gates,
     quiet: bool,
     packs: &[String],
 ) -> ExitCode {
@@ -959,11 +1313,12 @@ async fn execute(
     }
     if !quiet {
         eprintln!(
-            "\r\x1b[2K  done · {} pages · health {}/100 · GEO {}/100 · a11y {}/100 · {} ms",
+            "\r\x1b[2K  done · {} pages · health {}/100 · GEO {}/100 · a11y {}/100 · agent {}/100 · {} ms",
             result.summary.total_pages,
             result.summary.health_score,
             result.summary.geo_score,
             result.summary.a11y_score,
+            result.summary.agent_score,
             result.summary.duration_ms
         );
         if !result.config.extract.is_empty() {
@@ -1011,16 +1366,21 @@ async fn execute(
     if let Err(code) = emit(rendered, output, quiet) {
         return code;
     }
+    if let Some(path) = &gates.markdown_summary {
+        if let Err(e) = std::fs::write(path, render_markdown(&result, min)) {
+            eprintln!("crawlie: failed to write {path}: {e}");
+            return ExitCode::from(2);
+        }
+    }
 
-    let fail = match fail_on {
-        FailOn::None => false,
-        FailOn::Error => result.summary.errors > 0,
-        FailOn::Warning => result.summary.errors > 0 || result.summary.warnings > 0,
-    };
-    if fail {
-        ExitCode::from(1)
-    } else {
+    let failures = gates.failures(&result);
+    if failures.is_empty() {
         ExitCode::SUCCESS
+    } else {
+        if !quiet {
+            eprintln!("  failed: {}", failures.join("; "));
+        }
+        ExitCode::from(1)
     }
 }
 
@@ -1057,6 +1417,7 @@ fn render(r: &CrawlResult, format: Format, min: Option<u8>) -> String {
         Format::Csv if !r.config.extract.is_empty() => render_extract_csv(r),
         Format::Csv => render_csv(r, min),
         Format::Html => report_html::render(r),
+        Format::Markdown => render_markdown(r, min),
         // PDF is handled by the async export path before render() is reached;
         // fall back to the HTML source here.
         Format::Pdf => report_html::render(r),
@@ -1106,8 +1467,112 @@ fn render_json(r: &CrawlResult, min: Option<u8>) -> String {
     let value = serde_json::json!({
         "config": r.config, "pages": r.pages, "issues": issues, "summary": r.summary,
         "robotsFound": r.robots_found, "sitemapUrls": r.sitemap_urls, "sitemapFound": r.sitemap_found, "startedAt": r.started_at,
+        "agent": r.agent, "schemaVersion": r.schema_version,
     });
     serde_json::to_string_pretty(&value).unwrap_or_default()
+}
+
+/// One line on AI crawler access and agent features, for terminal output.
+fn agent_line(a: &crawlie_core::agent::AgentReadiness) -> String {
+    use crawlie_core::agent::{BotTier, EdgeAccess, RobotsAccess};
+    let search: Vec<_> = a
+        .bots
+        .iter()
+        .filter(|b| b.tier == BotTier::Retrieval)
+        .collect();
+    let allowed = search
+        .iter()
+        .filter(|b| b.robots == RobotsAccess::Allowed && b.edge != Some(EdgeAccess::Blocked))
+        .count();
+    let yn = |b: bool| if b { "yes" } else { "no" };
+    format!(
+        "AI search crawlers: {allowed}/{} allowed · markdown: {} · content signals: {}{}",
+        search.len(),
+        yn(a.markdown_for_agents),
+        yn(a.content_signals),
+        if a.probed { " · edge probed" } else { "" }
+    )
+}
+
+/// A Markdown report: scores, top fixes and issues grouped by rule. Built for
+/// pull-request comments and CI job summaries.
+fn render_markdown(r: &CrawlResult, min: Option<u8>) -> String {
+    use std::collections::BTreeMap;
+    let s = &r.summary;
+    let mut out = String::new();
+    out.push_str(&format!("## crawlie · {}\n\n", r.config.url));
+    out.push_str(
+        "| Health | GEO | Accessibility | Agent readiness | Pages | Errors | Warnings |\n",
+    );
+    out.push_str("|---:|---:|---:|---:|---:|---:|---:|\n");
+    out.push_str(&format!(
+        "| {} | {} | {} | {} | {} | {} | {} |\n\n",
+        s.health_score,
+        s.geo_score,
+        s.a11y_score,
+        s.agent_score,
+        s.total_pages,
+        s.errors,
+        s.warnings
+    ));
+    if let Some(a) = &r.agent {
+        out.push_str(&format!("{}\n\n", agent_line(a)));
+    }
+    let fixes = top_fixes(&r.issues, 5);
+    if !fixes.is_empty() {
+        out.push_str("### Top fixes\n\n");
+        for (n, f) in fixes.iter().enumerate() {
+            out.push_str(&format!(
+                "{}. **{}** ({})",
+                n + 1,
+                md_escape(&f.title),
+                f.count
+            ));
+            if !f.how_to_fix.is_empty() {
+                out.push_str(&format!(": {}", md_escape(&f.how_to_fix)));
+            }
+            out.push('\n');
+        }
+        out.push('\n');
+    }
+    let mut by_rule: BTreeMap<(u8, String), Vec<&crawlie_core::Issue>> = BTreeMap::new();
+    for i in filtered(r, min) {
+        by_rule
+            .entry((3 - rank(i.severity), i.rule.clone()))
+            .or_default()
+            .push(i);
+    }
+    if !by_rule.is_empty() {
+        out.push_str("### Issues\n\n");
+        for ((_, rule), list) in &by_rule {
+            let first = list[0];
+            out.push_str(&format!(
+                "<details><summary>{} · {} · {} ({})</summary>\n\n",
+                first.severity.label(),
+                md_escape(&first.title),
+                rule,
+                list.len()
+            ));
+            for i in list.iter().take(25) {
+                match &i.detail {
+                    Some(d) => out.push_str(&format!("- {} · {}\n", i.url, md_escape(d))),
+                    None => out.push_str(&format!("- {}\n", i.url)),
+                }
+            }
+            if list.len() > 25 {
+                out.push_str(&format!("- …and {} more\n", list.len() - 25));
+            }
+            out.push_str("\n</details>\n\n");
+        }
+    }
+    out.push_str("<sub>Generated by [crawlie](https://github.com/spronta/crawlie), the free, open-source SEO + GEO crawler.</sub>\n");
+    out
+}
+
+fn md_escape(s: &str) -> String {
+    s.replace('|', "\\|")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
 }
 
 fn render_csv(r: &CrawlResult, min: Option<u8>) -> String {
@@ -1133,8 +1598,8 @@ fn render_pretty(r: &CrawlResult, min: Option<u8>) -> String {
     out.push_str(&format!("\n  crawlie · {}\n", r.config.url));
     out.push_str(&format!("  {}\n", "─".repeat(54)));
     out.push_str(&format!(
-        "  Health {}/100   GEO {}/100   A11y {}/100\n",
-        s.health_score, s.geo_score, s.a11y_score
+        "  Health {}/100   GEO {}/100   A11y {}/100   Agent {}/100\n",
+        s.health_score, s.geo_score, s.a11y_score, s.agent_score
     ));
     out.push_str(&format!(
         "  {} pages · {} ms · {} indexable · {} duplicate\n",
@@ -1158,6 +1623,9 @@ fn render_pretty(r: &CrawlResult, min: Option<u8>) -> String {
         },
         if r.llms_txt_found { "found" } else { "none" }
     ));
+    if let Some(a) = &r.agent {
+        out.push_str(&format!("  {}\n", agent_line(a)));
+    }
     if let Some(from) = &r.seed_redirected_from {
         out.push_str(&format!(
             "  ↪ {from} redirects to its canonical host — audited {}\n",
