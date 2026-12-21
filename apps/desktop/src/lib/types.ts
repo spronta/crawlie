@@ -20,6 +20,7 @@ export type Category =
   | "structured-data"
   | "accessibility"
   | "geo"
+  | "agent"
   | "custom";
 
 export type CrawlMode = "site" | "page" | "list";
@@ -222,6 +223,8 @@ export interface Summary {
   healthScore: number;
   geoScore: number;
   a11yScore: number;
+  /** Agent-readiness score (absent on reports before 1.0). */
+  agentScore?: number;
   avgResponseMs: number;
   indexablePages: number;
   duplicatePages: number;
@@ -291,8 +294,12 @@ export interface CrawlResult {
   favicon?: string;
   linkGraph?: LinkGraph;
   startedAt: number;
-  /** Guidance for user-defined check rules present in `issues` (Pro packs). */
+  /** Guidance for user-defined check rules present in `issues` (rule packs). */
   customRules?: RuleInfo[];
+  /** Agent-readiness facts behind `summary.agentScore` (1.0+). */
+  agent?: AgentReadiness;
+  /** Report format version (1 for crawlie 1.x). */
+  schemaVersion?: number;
   // --- Lean (out-of-core) report extras — present on big hosted crawls ---
   /** Per-rule aggregates with exact counts; `issues` holds only samples when truncated. */
   issueRollup?: IssueRollup[];
@@ -468,6 +475,33 @@ export type CrawlEvent =
   | { type: "meta"; maxPages: number; capped: boolean }
   | { type: "done"; summary: Summary };
 
+export type BotTier = "retrieval" | "training";
+
+export interface BotAccess {
+  name: string;
+  operator: string;
+  tier: BotTier;
+  robots: "allowed" | "partial" | "blocked";
+  namedInRobots: boolean;
+  disallowedPaths: number;
+  edge?: "served" | "blocked" | "unknown";
+  edgeStatus?: number;
+}
+
+export interface AgentReadiness {
+  score: number;
+  bots: BotAccess[];
+  markdownForAgents: boolean;
+  contentSignals: boolean;
+  linkHeader: boolean;
+  apiCatalog: boolean;
+  mcpServerCard: boolean;
+  agentSkills: boolean;
+  webBotAuth: boolean;
+  oauthDiscovery: boolean;
+  probed: boolean;
+}
+
 export const CATEGORY_LABELS: Record<Category, string> = {
   response: "Response Codes",
   indexability: "Indexability",
@@ -486,6 +520,7 @@ export const CATEGORY_LABELS: Record<Category, string> = {
   "structured-data": "Structured Data",
   accessibility: "Accessibility",
   geo: "Generative Engine Optimization",
+  agent: "Agent Readiness",
   custom: "Custom rules",
 };
 

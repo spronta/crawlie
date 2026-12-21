@@ -19,3 +19,5 @@ tokio = { workspace = true, features = ["full"] }
 reqwest = { workspace = true, features = ["json"] }
 clap = { workspace = true }
 serde_json = { workspace = true }
+toml = "0.8"
+serde = { workspace = true }
