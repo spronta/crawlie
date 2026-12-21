@@ -12,14 +12,28 @@ Pushing a tag like `v0.1.0` will, in two independent tracks:
 
 > The two tracks are independent: **npm publishes even if the signed desktop build fails** (e.g. an Apple secret is missing). The CLI never blocks on signing.
 
-## One-time setup — repository secrets
+## npm trusted publishing
 
-Add these under **Settings → Secrets and variables → Actions**.
+Each npm package trusts the GitHub Actions workflow in this repository.
+In **Settings → Trusted Publisher** on npm, select **GitHub Actions** for
+`crawlie` and each of the four platform packages
+(`@spronta/crawlie-darwin-arm64`, `@spronta/crawlie-darwin-x64`,
+`@spronta/crawlie-linux-x64` and `@spronta/crawlie-win32-x64`).
 
-### npm
-| Secret | Value |
-|---|---|
-| `NPM_TOKEN` | An **Automation** access token for the Spronta npm account (must be able to publish `@spronta/*`). |
+Use owner `spronta`, repository `crawlie` and filename `release.yml`.
+Leave the environment blank and allow `npm publish`. Separate dist-tag
+management is unnecessary. Only the two npm jobs request `id-token: write`.
+They use the npm CLI bundled with Node 24 on GitHub-hosted runners.
+No npm token is needed in Actions.
+
+Before renaming the workflow or adding a platform, update the
+[trusted publisher settings](https://docs.npmjs.com/trusted-publishers/)
+for the affected packages. After a release, verify all five versions
+and their provenance on npm.
+
+## Repository secrets
+
+Add the Apple credentials under **Settings → Secrets and variables → Actions**.
 
 ### Apple code signing & notarization
 Using the Spronta Apple Developer account:
@@ -63,4 +77,3 @@ Using the Spronta Apple Developer account:
 
 - The **CLI/MCP are npm-only** — no loose binaries on the Releases page (that's what avoids the macOS Gatekeeper prompt). The only release download is the desktop `.dmg`.
 - Linux/Windows **desktop installers** aren't built yet (the CLI ships everywhere via npm; the desktop app currently targets macOS). Add matrix entries to the `desktop` job to extend.
-- First publish: the `@spronta` scope must exist on npm and `NPM_TOKEN` must be allowed to create new `@spronta/*` packages (the 4 platform packages are created on the first release).

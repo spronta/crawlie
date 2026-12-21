@@ -13,6 +13,9 @@ jobs:
   # Build each platform's binaries and publish them as a platform package
   # (@spronta/crawlie-<platform>). npm installs only the one matching os/cpu.
   npm-platforms:
+    permissions:
+      contents: read
+      id-token: write
     strategy:
       fail-fast: false
       matrix:
@@ -29,9 +32,10 @@ jobs:
         with:
           targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
-          node-version: 20
+          node-version: 24
+          package-manager-cache: false
           registry-url: "https://registry.npmjs.org"
       - name: Build CLI + MCP
         run: cargo build --release --target ${{ matrix.target }} -p crawlie-cli -p crawlie-mcp
@@ -39,7 +43,6 @@ jobs:
         shell: bash
         env:
           VERSION: ${{ github.ref_name }}
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           set -euo pipefail
           V="${VERSION#v}"
@@ -65,14 +68,18 @@ jobs:
 
   # Publish the main wrapper once every platform package is live.
   npm-main:
+    permissions:
+      contents: read
+      id-token: write
     needs: npm-platforms
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
-          node-version: 20
+          node-version: 24
+          package-manager-cache: false
           registry-url: "https://registry.npmjs.org"
       - name: Set version + pin platform deps to this release
         working-directory: npm
@@ -90,8 +97,6 @@ jobs:
       - name: Publish crawlie
         working-directory: npm
         run: npm publish --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
   # ── GitHub Release: the desktop app is the only installer to download ──
 
