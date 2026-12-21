@@ -29,15 +29,15 @@ Crawl any site for broken links, redirects, missing metadata, AI-search gaps and
 
 </div>
 
-![Showcase of the example app demonstrating a report](https://cdn.spronta.com/spronta-8d32a2/pretty_snap_2026_5_18_23_58%20(2).png)
+![The Crawlie desktop app showing a report: top fixes plus Health, GEO, Accessibility and Agent Readiness scores](docs/screenshot.png)
 
 ### Built by Spronta
 
-Crawlie helps you audit whether your content can be discovered. **Spronta helps visitors find it once they reach your website**: Search, Answers and Content Analytics for your existing blog, docs or resource library.
+Crawlie tells you what's wrong with your site. **[Spronta](https://www.spronta.com/?utm_source=github&utm_medium=readme&utm_campaign=crawlie-to-spronta&utm_content=repo-intro) lets your AI agent fix it.** Connect ChatGPT, Claude, Cursor or Codex, ask for the change in chat, check it in a private preview and publish when you're ready. Host with Spronta or keep your own hosting. It also keeps watch after you ship, with site audits, Search Console and Bing data, AI visibility tracking, and analytics that show AI agent visits separately from human ones.
 
-[**Try free site search on your content →**](https://www.spronta.com/free-search/?utm_source=github&utm_medium=readme&utm_campaign=crawlie-to-spronta&utm_content=repo-intro) Connect a public website and test the demo. Search includes 10,000 requests per workspace each month, with no credit card required. Answers and Analytics are separate paid products.
+[**Start free with Spronta →**](https://www.spronta.com/?utm_source=github&utm_medium=readme&utm_campaign=crawlie-to-spronta&utm_content=repo-intro-cta) The Hobby plan is free.
 
-Crawlie runs locally under the MIT license. Spronta is an optional hosted service.
+Crawlie doesn't need Spronta, now or ever. It's MIT licensed and runs entirely on your machine with no account.
 
 ---
 

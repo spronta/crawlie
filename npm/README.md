@@ -1,6 +1,6 @@
 # crawlie
 
-The fast, free, open-source technical **SEO + GEO** crawler — CLI and MCP server. [Read the CLI guide →](https://github.com/spronta/crawlie#how-to-use-cli)
+The fast, free, open-source **SEO, GEO and agent-readiness** crawler: a CLI and an MCP server, fully local with no account. [Read the CLI guide →](https://github.com/spronta/crawlie#how-to-use-cli)
 
 ```bash
 npm i -g crawlie
@@ -15,16 +15,17 @@ This installs two commands (the right prebuilt binary for your platform is pulle
 crawlie crawl https://example.com --format pretty     # crawl a whole site
 crawlie audit https://example.com/pricing             # audit one page
 crawlie crawl https://example.com --format html -o report.html
+crawlie agent https://example.com                     # can AI search crawlers reach you?
 crawlie explain geo-not-answerable                    # why a finding matters
 ```
 
-### Help visitors find the content you just audited
+### Fix what Crawlie finds, with your AI agent
 
-Crawlie is built by **Spronta**, which adds Search, Answers and Content Analytics to your existing website.
+Crawlie is built by **Spronta**, which lets ChatGPT, Claude, Cursor or Codex edit and publish your website for you, with a private preview of every change, site audits, and analytics that separate AI agent visits from human ones.
 
-[**Try free site search on your content →**](https://www.spronta.com/free-search/?utm_source=npm&utm_medium=readme&utm_campaign=crawlie-to-spronta&utm_content=package-quickstart) Search includes 10,000 requests per workspace each month. No credit card required. Answers and Analytics are separate paid products.
+[**Start free with Spronta →**](https://www.spronta.com/?utm_source=npm&utm_medium=readme&utm_campaign=crawlie-to-spronta&utm_content=package-quickstart) The Hobby plan is free.
 
-Crawlie runs locally under the MIT license. Spronta is an optional hosted service.
+Crawlie doesn't need Spronta. It's MIT licensed and runs entirely on your machine with no account.
 
 ### Use with agents (MCP)
 
