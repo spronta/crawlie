@@ -350,7 +350,7 @@ dependencies = [
 
 [[package]]
 name = "crawlie-cli"
-version = "1.0.0-alpha.0"
+version = "1.0.0"
 dependencies = [
  "clap",
  "crawlie-core",
@@ -365,7 +365,7 @@ dependencies = [
 
 [[package]]
 name = "crawlie-core"
-version = "1.0.0-alpha.0"
+version = "1.0.0"
 dependencies = [
  "brotli",
  "chromiumoxide",
@@ -383,7 +383,7 @@ dependencies = [
 
 [[package]]
 name = "crawlie-mcp"
-version = "1.0.0-alpha.0"
+version = "1.0.0"
 dependencies = [
  "crawlie-core",
  "serde_json",
@@ -392,7 +392,7 @@ dependencies = [
 
 [[package]]
 name = "crawlie-rules"
-version = "1.0.0-alpha.0"
+version = "1.0.0"
 dependencies = [
  "regex",
  "serde",

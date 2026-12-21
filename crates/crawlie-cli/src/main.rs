@@ -121,6 +121,10 @@ struct CrawlArgs {
     /// (repeatable).
     #[arg(long = "rule-severity", value_name = "RULE=SEV")]
     rule_severity: Vec<String>,
+    /// Also write a Markdown report to PATH (for CI job summaries and PR
+    /// comments), whatever --format is.
+    #[arg(long, value_name = "PATH")]
+    markdown_summary: Option<String>,
     /// Exit non-zero if the health score is below N.
     #[arg(long, value_name = "N")]
     min_health: Option<u8>,
@@ -612,6 +616,7 @@ async fn run_crawl(a: CrawlArgs) -> ExitCode {
         }
     };
     let gates = Gates {
+        markdown_summary: a.markdown_summary.clone(),
         fail_on,
         min_health: a.min_health.or(ci.min_health),
         min_geo: a.min_geo.or(ci.min_geo),
@@ -639,9 +644,10 @@ fn default_format(to_file: bool) -> Format {
     }
 }
 
-/// CI exit-code gates.
-#[derive(Clone, Copy)]
+/// CI exit-code gates, plus the optional extra Markdown report.
+#[derive(Clone)]
 struct Gates {
+    markdown_summary: Option<String>,
     fail_on: FailOn,
     min_health: Option<u8>,
     min_geo: Option<u8>,
@@ -652,6 +658,7 @@ struct Gates {
 impl Gates {
     fn none() -> Self {
         Gates {
+            markdown_summary: None,
             fail_on: FailOn::None,
             min_health: None,
             min_geo: None,
@@ -1358,6 +1365,12 @@ async fn execute(
     let rendered = render(&result, format, min);
     if let Err(code) = emit(rendered, output, quiet) {
         return code;
+    }
+    if let Some(path) = &gates.markdown_summary {
+        if let Err(e) = std::fs::write(path, render_markdown(&result, min)) {
+            eprintln!("crawlie: failed to write {path}: {e}");
+            return ExitCode::from(2);
+        }
     }
 
     let failures = gates.failures(&result);

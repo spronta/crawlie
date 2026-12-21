@@ -4,15 +4,34 @@ All notable changes to crawlie are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased] - 1.0.0
+## [1.0.0] - 2026-12-21
 
-Crawlie is fully standalone: everything runs on your machine, with no account and no API key.
+Crawlie 1.0: fully standalone, safe to run unattended, and the first crawler that checks whether AI crawlers and agents can actually reach your site.
 
-### Removed
-- **Crawlie Cloud sign-in.** `crawlie login`, `crawlie logout` and `crawlie whoami` are gone from the CLI, the `whoami` tool is gone from the MCP server, and the desktop app no longer shows an account control. Nothing in Crawlie reads or writes `~/.crawlie/auth.json` any more; you can delete it.
+### Added
+- **Agent readiness, a fourth score.** Crawlie checks robots.txt for 14 AI crawlers, split into search and assistant crawlers (OAI-SearchBot, ChatGPT-User, ClaudeBot, Claude-SearchBot, Claude-User, PerplexityBot, Perplexity-User) and training-only crawlers (GPTBot, anthropic-ai, Google-Extended, Applebot-Extended, CCBot, Bytespider, meta-externalagent). Blocking a training crawler is reported for information and never costs points. It also checks Markdown for Agents, Content Signals, `Link` headers and the `/.well-known` discovery files (API catalog, MCP server card, agent skills, Web Bot Auth, OAuth), and rolls it all into `summary.agentScore`. Thanks to [#5](https://github.com/spronta/crawlie/issues/5).
+- **`--probe-bots`**: an opt-in edge probe that requests the start page with AI crawler user-agents and flags WAF or bot-protection blocks. It only sees user-agent rules and says so.
+- **`crawlie agent <url>`**: which AI crawlers may fetch a page, what a fetcher without JavaScript sees, and which agent features the site offers. Also the new `agent_readiness` MCP tool.
+- **Strict crawl scope.** `--strict-scope` and `--allow-host` check every request before it is sent: pages, every redirect hop, robots.txt, sitemaps, and link and image checks. A redirect to another host is recorded as `redirectBlocked` and reported as `redirect-out-of-scope`, never followed, and a start URL that redirects off-scope stops the crawl with a clear error. Strict scope makes `--no-robots` safe to use on a host you own. Thanks to [@cassyanocorrer](https://github.com/cassyanocorrer) for the detailed report ([#8](https://github.com/spronta/crawlie/issues/8)).
+- **Auto-throttle.** Crawlie backs off when a host answers 429 or 503, honours `Retry-After` and robots.txt `Crawl-delay`, and speeds back up as the host recovers. `--delay <ms>` sets a floor, `--no-auto-throttle` turns it off.
+- **`--max-redirects`** (default 10, was fixed).
+- **`crawlie.toml`**: one project file for crawl settings, rule tuning and CI thresholds.
+- **Rule tuning**: `--disable-rule` and `--rule-severity`, or `[rules]` in `crawlie.toml`.
+- **CI score gates**: `--min-health`, `--min-geo`, `--min-a11y` and `--min-agent`.
+- **`--format markdown`** and `--markdown-summary <path>`: a Markdown report for PR comments and CI job summaries.
+- **GitHub Action**: `uses: spronta/crawlie@v1.0.0`.
+- **`schemaVersion: 1`** in every JSON report.
+- About 45 checks that were waiting on main since 0.5.3: URL hygiene, canonical health, hreflang validation, redirect loops, security headers, anchor quality, soft-404 detection, sitemap and crawl cross-checks, near-duplicate content (simhash) and readability.
 
 ### Changed
-- **The agent plugin runs locally again.** The Claude Code, Codex and Cursor plugins start the local `crawlie-mcp` server through `npx` instead of a hosted endpoint, and the MCP Registry entry points to the `crawlie` npm package.
+- **Default output is `pretty` in a terminal**, and still `json` when stdout is piped or written to a file, so scripts keep working.
+- **The MCP server speaks protocol `2025-11-25`** (and 2025-06-18, 2025-03-26 and 2024-11-05 for older clients), returns `structuredContent` alongside text, and reports tool failures as `isError` results the model can see.
+- **The agent plugin runs locally again.** The Claude Code, Codex and Cursor plugins start the local `crawlie-mcp` through `npx`, and the MCP Registry entry points to the `crawlie` npm package.
+- `--no-external` is now `--no-external-checks`; the old name still works.
+- Accessibility and agent findings no longer lower per-page SEO scores in streamed (`--store`) crawls, matching in-memory crawls.
+
+### Removed
+- **Crawlie Cloud sign-in.** `crawlie login`, `logout` and `whoami`, the MCP `whoami` tool and the desktop account control are gone. Crawlie runs entirely on your machine with no account and no API key. You can delete `~/.crawlie/auth.json`.
 
 ## [0.5.3] - 2026-06-29
 

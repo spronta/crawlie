@@ -1,0 +1,91 @@
+name: crawlie
+description: Crawl a site with crawlie and gate the build on SEO, GEO, accessibility and agent-readiness. Free, local, no account.
+author: Spronta
+branding:
+  icon: search
+  color: blue
+inputs:
+  url:
+    description: Start URL to crawl. Optional when crawlie.toml sets `url`.
+    required: false
+    default: ""
+  args:
+    description: Extra `crawlie crawl` flags, e.g. "--max-pages 500 --strict-scope".
+    required: false
+    default: ""
+  fail-on:
+    description: Fail the step on findings at or above this severity (error, warning or none).
+    required: false
+    default: ""
+  min-health:
+    description: Fail when the health score is below this.
+    required: false
+    default: ""
+  min-geo:
+    description: Fail when the GEO score is below this.
+    required: false
+    default: ""
+  min-a11y:
+    description: Fail when the accessibility score is below this.
+    required: false
+    default: ""
+  min-agent:
+    description: Fail when the agent-readiness score is below this.
+    required: false
+    default: ""
+  version:
+    description: crawlie npm version to run.
+    required: false
+    default: "1"
+  summary:
+    description: Write the Markdown report to the job summary.
+    required: false
+    default: "true"
+outputs:
+  report:
+    description: Path to the Markdown report.
+    value: ${{ steps.run.outputs.report }}
+  json:
+    description: Path to the JSON report.
+    value: ${{ steps.run.outputs.json }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 20
+    - id: run
+      shell: bash
+      env:
+        CRAWLIE_URL: ${{ inputs.url }}
+        CRAWLIE_ARGS: ${{ inputs.args }}
+        CRAWLIE_FAIL_ON: ${{ inputs.fail-on }}
+        CRAWLIE_MIN_HEALTH: ${{ inputs.min-health }}
+        CRAWLIE_MIN_GEO: ${{ inputs.min-geo }}
+        CRAWLIE_MIN_A11Y: ${{ inputs.min-a11y }}
+        CRAWLIE_MIN_AGENT: ${{ inputs.min-agent }}
+        CRAWLIE_VERSION: ${{ inputs.version }}
+        CRAWLIE_SUMMARY: ${{ inputs.summary }}
+      run: |
+        set -uo pipefail
+        out="${RUNNER_TEMP:-/tmp}/crawlie"
+        mkdir -p "$out"
+        flags=()
+        [ -n "$CRAWLIE_FAIL_ON" ] && flags+=(--fail-on "$CRAWLIE_FAIL_ON")
+        [ -n "$CRAWLIE_MIN_HEALTH" ] && flags+=(--min-health "$CRAWLIE_MIN_HEALTH")
+        [ -n "$CRAWLIE_MIN_GEO" ] && flags+=(--min-geo "$CRAWLIE_MIN_GEO")
+        [ -n "$CRAWLIE_MIN_A11Y" ] && flags+=(--min-a11y "$CRAWLIE_MIN_A11Y")
+        [ -n "$CRAWLIE_MIN_AGENT" ] && flags+=(--min-agent "$CRAWLIE_MIN_AGENT")
+        url=()
+        [ -n "$CRAWLIE_URL" ] && url+=("$CRAWLIE_URL")
+        # shellcheck disable=SC2206
+        extra=($CRAWLIE_ARGS)
+        npx -y "crawlie@${CRAWLIE_VERSION}" crawl "${url[@]}" "${extra[@]}" "${flags[@]}" \
+          --format json -o "$out/report.json" --markdown-summary "$out/report.md" -q
+        code=$?
+        echo "report=$out/report.md" >> "$GITHUB_OUTPUT"
+        echo "json=$out/report.json" >> "$GITHUB_OUTPUT"
+        if [ "$CRAWLIE_SUMMARY" = "true" ] && [ -s "$out/report.md" ]; then
+          cat "$out/report.md" >> "$GITHUB_STEP_SUMMARY"
+        fi
+        exit $code
