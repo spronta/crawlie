@@ -1,24 +1,22 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
-  "name": "app.crawlie/crawlie",
+  "name": "io.github.spronta/crawlie",
   "title": "Crawlie",
-  "description": "Technical SEO + GEO (AI-search) site audits: hosted crawls, prioritized fixes, report diffs.",
-  "version": "0.1.0",
-  "websiteUrl": "https://crawlie.app",
+  "description": "Free, local technical SEO + GEO (AI-search) site audits: crawls, prioritized fixes, report diffs.",
+  "version": "1.0.0-alpha.0",
+  "websiteUrl": "https://github.com/spronta/crawlie",
   "repository": {
     "url": "https://github.com/spronta/crawlie",
     "source": "github"
   },
-  "icons": [
+  "packages": [
     {
-      "src": "https://www.crawlie.co/favicon.svg",
-      "mimeType": "image/svg+xml"
-    }
-  ],
-  "remotes": [
-    {
-      "type": "streamable-http",
-      "url": "https://crawlie.app/mcp"
+      "registryType": "npm",
+      "identifier": "crawlie",
+      "version": "1.0.0-alpha.0",
+      "transport": { "type": "stdio" },
+      "runtimeHint": "npx",
+      "packageArguments": []
     }
   ]
 }

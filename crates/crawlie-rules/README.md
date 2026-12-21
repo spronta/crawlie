@@ -22,7 +22,7 @@ That single choice buys four things:
 | Property        | Why it matters |
 |-----------------|----------------|
 | **Deterministic** | Same text + same pack ⇒ same result, every run. A monitor that flags a page one run and clears it the next is useless. |
-| **Portable**    | Pure Rust — no async, no I/O, no clock, no randomness. The *same* crate compiles to a native binary (laptop / CI) **and** to `wasm32` (a Cloudflare Worker for Crawlie Cloud). |
+| **Portable**    | Pure Rust — no async, no I/O, no clock, no randomness. The *same* crate compiles to a native binary (laptop / CI) **and** to `wasm32` (a browser, an edge worker, or a build plugin). |
 | **Editable**    | Packs are plain text. Copy `slop-default.crawlie`, tune the weights and thresholds to your voice, commit it next to your site. |
 | **Explainable** | Evaluation yields a **ledger** of exactly which rules fired and the evidence — never an opaque number. A writer can act on every point. |
 
@@ -64,12 +64,12 @@ text is acquired, where results go — lives outside the pack. So the identical
 
 - **on a laptop** — `crawlie slop <url>`
 - **in CI** — `crawlie slop <url> --fail-on-score 8` (non-zero exit gates the build)
-- **in a Worker** — the `wasm32` build, on a cron trigger, alerting on regressions (Crawlie Cloud)
+- **in a Worker** — the `wasm32` build, on a cron trigger, alerting on regressions
 
 ## Where packs live (resolution)
 
 Packs resolve in layers, increasing in precedence, so the file you commit is the
-file that runs in CI and (eventually) in Crawlie Cloud:
+file that runs locally and in CI:
 
 | Layer | Location | Installed via |
 |-------|----------|---------------|
@@ -136,6 +136,6 @@ crawlie's core content abstraction. Next:
 - **Corpus-level rules** — cross-page checks (contradictions, cannibalization)
   over the whole crawl held in memory.
 - **Incremental evaluation** — score only pages whose content hash changed
-  since the last crawl (the Crawlie Cloud cost model).
+  since the last crawl.
 - **`crawlie gen "<intent>"`** + MCP `generate_suite` — an agent writes a pack
   from a brand brief; you review and commit it.

@@ -4,6 +4,16 @@ All notable changes to crawlie are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] - 1.0.0
+
+Crawlie is fully standalone: everything runs on your machine, with no account and no API key.
+
+### Removed
+- **Crawlie Cloud sign-in.** `crawlie login`, `crawlie logout` and `crawlie whoami` are gone from the CLI, the `whoami` tool is gone from the MCP server, and the desktop app no longer shows an account control. Nothing in Crawlie reads or writes `~/.crawlie/auth.json` any more; you can delete it.
+
+### Changed
+- **The agent plugin runs locally again.** The Claude Code, Codex and Cursor plugins start the local `crawlie-mcp` server through `npx` instead of a hosted endpoint, and the MCP Registry entry points to the `crawlie` npm package.
+
 ## [0.5.3] - 2026-06-29
 
 crawlie can see your accessibility problems now — and it won't let them hide inside your SEO score.

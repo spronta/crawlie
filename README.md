@@ -135,35 +135,6 @@ claude mcp add crawlie crawlie-mcp
 
 (Any MCP-compatible client works — Cursor, Cline, your own agent. It speaks JSON-RPC over stdio.)
 
-### Hosted: the Crawlie Cloud MCP (no install)
-
-Prefer not to install anything, or want crawls to run on our infrastructure? Point any MCP client at the hosted endpoint and authenticate with a Crawlie API key (create one in the dashboard under Settings, API keys). It speaks MCP Streamable HTTP.
-
-**Endpoint:** `https://crawlie.app/mcp`
-
-For **Claude Code**:
-
-```bash
-claude mcp add --transport http crawlie-cloud https://crawlie.app/mcp \
-  --header "Authorization: Bearer crw_your_key"
-```
-
-For **Claude Desktop** (or any client that takes a JSON config):
-
-```jsonc
-{
-  "mcpServers": {
-    "crawlie-cloud": {
-      "type": "http",
-      "url": "https://crawlie.app/mcp",
-      "headers": { "Authorization": "Bearer crw_your_key" }
-    }
-  }
-}
-```
-
-Hosted crawls run on the same engine as the dashboard, are scoped to your team, and are metered against your plan. The tools mirror the local server (`crawl_site`, `audit_url`, `top_fixes`, `geo_gaps`, `affected_urls`, `diff_reports`, plus `crawl_status` to poll a long crawl and `get_report` / `list_reports` over your saved cloud reports). Every crawl returns a `reportId` you can re-slice later without re-crawling.
-
 ### One-step install: the Claude Code plugin
 
 The fastest path. The [`crawlie` plugin](.claude-plugin/plugin.json) bundles the MCP server **and** a set of skills (audit playbooks) in a single install — the MCP server auto-runs via `npx`, so you don't even pre-install the binary:
@@ -271,7 +242,8 @@ Every finding links to plain-English guidance: **why it matters**, **how to fix 
 | Engine | **Rust, async, tiny binary** | Java (JVM) | .NET |
 | CLI with JSON output | ✅ | partial | ❌ |
 | JavaScript rendering | ✅ headless Chrome | ✅ | ✅ |
-| **MCP server (agent-native)** | ✅ | ❌ | ❌ |
+| **MCP server (agent-native)** | ✅ | ✅ (v24+) | ❌ |
+| **No account or licence key** | ✅ | ❌ | ❌ |
 | **GEO — AI/answer-engine audit** | ✅ | ❌ | ❌ |
 | **"Why it matters" built in** | ✅ every issue | ❌ | partial |
 | Shareable HTML report | ✅ | paid | ✅ |
@@ -296,20 +268,21 @@ apps/
 
 ## Roadmap
 
-- Cloud workers (shared Rust core) for scheduled/remote crawls
-- JavaScript rendering for SPA-heavy sites
-- Crawl-to-crawl comparison & regression alerts
-- Internal-link graph visualization
+Crawlie 1.0 is in progress. The plan:
+
+- **Trustworthy engine:** strict crawl scope and redirect policy ([#8](https://github.com/spronta/crawlie/issues/8)), auto-throttle, a fixture test for every rule, and a versioned JSON report schema
+- **Agent-readiness score:** AI crawler access in robots.txt and at the WAF ([#5](https://github.com/spronta/crawlie/issues/5)), Markdown for Agents, Content Signals and the rest of the agent checklist, site-wide
+- **Open rule platform:** one module per rule, a `crawlie.toml` project config, declarative rule packs, an MCP server on the current spec, and a GitHub Action
+
+Crawlie is and stays fully local: no account, no API key, nothing phoning home.
 
 ---
 
 ## License & author
 
-**MIT** © **[Spronta Ltd](https://crawlie.dev)** — the crawler engine, CLI, MCP
-server, and desktop app: everything in this repository is MIT. Crawlie Cloud (the
-hosted crawl service and the marketing site) is a separate, closed-source product
-and is not part of this repository. Pull requests to the open engine, CLI, and
-desktop app are very welcome.
+**MIT** © **[Spronta Ltd](https://www.spronta.com/?utm_source=github&utm_medium=readme&utm_campaign=crawlie-to-spronta&utm_content=license)**. The crawler engine, CLI, MCP
+server, desktop app and skills: everything in this repository is MIT, runs
+entirely on your machine, and needs no account. Pull requests are very welcome.
 
 Built by Sean Ryan — Lead Marketing Engineer at Pendo.io, building AI for marketers on the side. **[Connect on LinkedIn →](https://linkedin.com/in/sean-exe)**
 
