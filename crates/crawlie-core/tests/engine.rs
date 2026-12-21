@@ -84,12 +84,32 @@ fn extracts_search_passages_from_semantic_content_and_faq_schema() {
     </body></html>"##;
     let url = Url::parse("https://example.com/help/billing").unwrap();
     let p = parse_html(html, &url, "example.com", &[]);
-    assert!(p.search_text.as_deref().unwrap_or("").contains("Cancel from workspace settings"));
-    assert!(!p.search_text.as_deref().unwrap_or("").contains("navigation chrome"));
-    assert_eq!(p.headings, vec!["Billing", "How do I cancel?", "Cancellation details"]);
-    assert!(p.search_sections.iter().any(|s| s.anchor.as_deref() == Some("cancel") && s.text.contains("workspace settings")));
-    assert!(p.search_sections.iter().any(|s| s.kind.as_deref() == Some("faq") && s.text.contains("billing period")));
-    assert!(p.breadcrumbs.iter().any(|b| b.contains("Home Docs Billing")));
+    assert!(p
+        .search_text
+        .as_deref()
+        .unwrap_or("")
+        .contains("Cancel from workspace settings"));
+    assert!(!p
+        .search_text
+        .as_deref()
+        .unwrap_or("")
+        .contains("navigation chrome"));
+    assert_eq!(
+        p.headings,
+        vec!["Billing", "How do I cancel?", "Cancellation details"]
+    );
+    assert!(p
+        .search_sections
+        .iter()
+        .any(|s| s.anchor.as_deref() == Some("cancel") && s.text.contains("workspace settings")));
+    assert!(p
+        .search_sections
+        .iter()
+        .any(|s| s.kind.as_deref() == Some("faq") && s.text.contains("billing period")));
+    assert!(p
+        .breadcrumbs
+        .iter()
+        .any(|b| b.contains("Home Docs Billing")));
 }
 
 #[test]

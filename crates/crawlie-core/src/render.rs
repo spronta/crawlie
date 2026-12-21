@@ -158,12 +158,32 @@ fn detect_chrome() -> Option<String> {
 /// loaded — so blocking these doesn't change what the rules see.
 #[cfg(feature = "render")]
 const LIGHT_BLOCKED: &[&str] = &[
-    "*.png*", "*.jpg*", "*.jpeg*", "*.gif*", "*.webp*", "*.avif*", "*.svg*", "*.ico*",
-    "*.woff*", "*.ttf*", "*.otf*", "*.eot*",
-    "*.mp4*", "*.webm*", "*.ogg*", "*.mp3*", "*.m4a*", "*.mov*",
-    "*googletagmanager.com/*", "*google-analytics.com/*", "*doubleclick.net/*",
-    "*connect.facebook.net/*", "*static.hotjar.com/*", "*clarity.ms/*",
-    "*cdn.segment.com/*", "*plausible.io/*",
+    "*.png*",
+    "*.jpg*",
+    "*.jpeg*",
+    "*.gif*",
+    "*.webp*",
+    "*.avif*",
+    "*.svg*",
+    "*.ico*",
+    "*.woff*",
+    "*.ttf*",
+    "*.otf*",
+    "*.eot*",
+    "*.mp4*",
+    "*.webm*",
+    "*.ogg*",
+    "*.mp3*",
+    "*.m4a*",
+    "*.mov*",
+    "*googletagmanager.com/*",
+    "*google-analytics.com/*",
+    "*doubleclick.net/*",
+    "*connect.facebook.net/*",
+    "*static.hotjar.com/*",
+    "*clarity.ms/*",
+    "*cdn.segment.com/*",
+    "*plausible.io/*",
 ];
 
 #[cfg(feature = "render")]
@@ -299,14 +319,16 @@ mod real {
                 None
             } else {
                 match page.evaluate(super::VITALS_JS).await {
-                Ok(v) => v.into_value::<Raw>().ok().and_then(|r| {
-                    (r.lcp > 0.0 || r.fcp > 0.0 || r.cls > 0.0).then_some(crate::types::WebVitals {
-                        lcp_ms: r.lcp.round().max(0.0) as u32,
-                        cls: r.cls as f32,
-                        fcp_ms: r.fcp.round().max(0.0) as u32,
-                    })
-                }),
-                Err(_) => None,
+                    Ok(v) => v.into_value::<Raw>().ok().and_then(|r| {
+                        (r.lcp > 0.0 || r.fcp > 0.0 || r.cls > 0.0).then_some(
+                            crate::types::WebVitals {
+                                lcp_ms: r.lcp.round().max(0.0) as u32,
+                                cls: r.cls as f32,
+                                fcp_ms: r.fcp.round().max(0.0) as u32,
+                            },
+                        )
+                    }),
+                    Err(_) => None,
                 }
             };
             // WCAG contrast walk over the live computed styles.

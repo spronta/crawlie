@@ -137,7 +137,10 @@ async fn fetch_one(
                     .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
                     .is_ok(),
             };
-            if let Ok(res) = r.render_html(&o.final_url, render_wait_ms, render_js, full).await {
+            if let Ok(res) = r
+                .render_html(&o.final_url, render_wait_ms, render_js, full)
+                .await
+            {
                 html = Some(res.html);
                 web_vitals = res.vitals;
                 contrast = res.contrast;
@@ -1625,13 +1628,22 @@ fn build_page(
         text_ratio: parsed.as_ref().map(|p| p.text_ratio).unwrap_or(0.0),
         text: parsed.as_ref().and_then(|p| p.text.clone()),
         search_text: parsed.as_ref().and_then(|p| p.search_text.clone()),
-        headings: parsed.as_ref().map(|p| p.headings.clone()).unwrap_or_default(),
+        headings: parsed
+            .as_ref()
+            .map(|p| p.headings.clone())
+            .unwrap_or_default(),
         heading_outline: parsed
             .as_ref()
             .map(|p| p.heading_outline.clone())
             .unwrap_or_default(),
-        search_sections: parsed.as_ref().map(|p| p.search_sections.clone()).unwrap_or_default(),
-        breadcrumbs: parsed.as_ref().map(|p| p.breadcrumbs.clone()).unwrap_or_default(),
+        search_sections: parsed
+            .as_ref()
+            .map(|p| p.search_sections.clone())
+            .unwrap_or_default(),
+        breadcrumbs: parsed
+            .as_ref()
+            .map(|p| p.breadcrumbs.clone())
+            .unwrap_or_default(),
         canonical,
         meta_robots,
         lang: parsed.as_ref().and_then(|p| p.lang.clone()),
