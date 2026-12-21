@@ -1,7 +1,7 @@
 {
   "name": "crawlie",
   "description": "Turn your agent into an SEO team: crawl any site, catch broken links, redirect chains, missing metadata, thin content, and AI-search (GEO) gaps, then get a prioritized fix list and diff crawls to prove the fixes landed. Runs entirely on your machine: no account, no API key.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": {
     "name": "Spronta",
     "url": "https://spronta.com"

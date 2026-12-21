@@ -141,7 +141,7 @@ min_agent = 50
 ### In CI: the GitHub Action
 
 ```yaml
-- uses: spronta/crawlie@v1.0.0
+- uses: spronta/crawlie@v1.0.1
   with:
     url: https://staging.example.com
     fail-on: error

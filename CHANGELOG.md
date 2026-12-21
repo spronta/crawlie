@@ -4,6 +4,12 @@ All notable changes to crawlie are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.1] - 2026-12-21
+
+- Updated the CLI examples, desktop screenshot and Spronta links in the READMEs.
+- Switched the CLI, MCP server and four platform packages to npm Trusted Publishing through GitHub Actions.
+- Added a release check that waits for all four platform downloads before publishing the main package.
+
 ## [1.0.0] - 2026-12-21
 
 Crawlie 1.0: fully standalone, safe to run unattended, and the first crawler that checks whether AI crawlers and agents can actually reach your site.

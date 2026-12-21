@@ -3,7 +3,7 @@
   "name": "io.github.spronta/crawlie",
   "title": "Crawlie",
   "description": "Free, local technical SEO + GEO (AI-search) site audits: crawls, prioritized fixes, report diffs.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "websiteUrl": "https://github.com/spronta/crawlie",
   "repository": {
     "url": "https://github.com/spronta/crawlie",
@@ -13,7 +13,7 @@
     {
       "registryType": "npm",
       "identifier": "crawlie",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "transport": { "type": "stdio" },
       "runtimeHint": "npx",
       "packageArguments": []

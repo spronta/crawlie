@@ -20,8 +20,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-latest, target: aarch64-apple-darwin, asset: darwin-arm64, npmos: darwin, npmcpu: arm64, ext: "" }
-          - { os: macos-latest, target: x86_64-apple-darwin, asset: darwin-x64, npmos: darwin, npmcpu: x64, ext: "" }
+          - { os: macos-15-intel, target: aarch64-apple-darwin, asset: darwin-arm64, npmos: darwin, npmcpu: arm64, ext: "" }
+          - { os: macos-15-intel, target: x86_64-apple-darwin, asset: darwin-x64, npmos: darwin, npmcpu: x64, ext: "" }
           - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu, asset: linux-x64, npmos: linux, npmcpu: x64, ext: "" }
           - { os: windows-latest, target: x86_64-pc-windows-msvc, asset: win32-x64, npmos: win32, npmcpu: x64, ext: ".exe" }
     runs-on: ${{ matrix.os }}
@@ -94,6 +94,9 @@ jobs:
             for (const k of Object.keys(p.optionalDependencies || {})) p.optionalDependencies[k] = v;
             fs.writeFileSync("package.json", JSON.stringify(p, null, 2) + "\n");
           '
+      - name: Check platform downloads
+        working-directory: npm
+        run: node ../.github/check-platforms.mjs
       - name: Publish crawlie
         working-directory: npm
         run: npm publish --access public
@@ -118,7 +121,7 @@ jobs:
   # Signed + notarized universal macOS desktop app.
   desktop:
     needs: create-release
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     # Notarization normally finishes in minutes; cap it so a stalled Apple notary
     # service fails fast instead of burning ~6h of (10x-priced) macOS runner time.
     timeout-minutes: 30
