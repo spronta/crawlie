@@ -1,7 +1,7 @@
 // A small canned crawl so the UI renders in a plain browser without the Rust
 // backend. Real crawls in the Tauri app replace all of this.
 
-import type { CrawlResult, GeoSignals, Issue, Page } from "./types";
+import type { AgentReadiness, CrawlResult, GeoSignals, Issue, Page } from "./types";
 
 const host = "https://acme.example";
 
@@ -108,6 +108,29 @@ const issues: Issue[] = [
   { rule: "geo-ready", title: "GEO: AI-Ready Page", category: "geo", severity: "good", url: `${host}/`, detail: "84/100" },
 ];
 
+
+const DEMO_AGENT: AgentReadiness = {
+  score: 72,
+  bots: [
+    { name: "OAI-SearchBot", operator: "OpenAI", tier: "retrieval", robots: "allowed", namedInRobots: false, disallowedPaths: 0 },
+    { name: "ChatGPT-User", operator: "OpenAI", tier: "retrieval", robots: "allowed", namedInRobots: false, disallowedPaths: 0 },
+    { name: "Claude-SearchBot", operator: "Anthropic", tier: "retrieval", robots: "allowed", namedInRobots: false, disallowedPaths: 0 },
+    { name: "Claude-User", operator: "Anthropic", tier: "retrieval", robots: "allowed", namedInRobots: false, disallowedPaths: 0 },
+    { name: "PerplexityBot", operator: "Perplexity", tier: "retrieval", robots: "blocked", namedInRobots: true, disallowedPaths: 1 },
+    { name: "GPTBot", operator: "OpenAI", tier: "training", robots: "blocked", namedInRobots: true, disallowedPaths: 1 },
+    { name: "ClaudeBot", operator: "Anthropic", tier: "training", robots: "allowed", namedInRobots: false, disallowedPaths: 0 },
+  ],
+  markdownForAgents: false,
+  contentSignals: true,
+  linkHeader: false,
+  apiCatalog: false,
+  mcpServerCard: true,
+  agentSkills: false,
+  webBotAuth: false,
+  oauthDiscovery: false,
+  probed: false,
+};
+
 export const DEMO_RESULT: CrawlResult = {
   config: {
     url: host,
@@ -139,6 +162,7 @@ export const DEMO_RESULT: CrawlResult = {
     healthScore: 68,
     geoScore: 57,
     a11yScore: 86,
+    agentScore: 72,
     avgResponseMs: 410,
     indexablePages: pages.filter((p) => p.indexable).length,
     duplicatePages: 0,
@@ -151,5 +175,7 @@ export const DEMO_RESULT: CrawlResult = {
   sitemapUrls: 12,
   robotsBlocked: [`${host}/admin`],
   llmsTxtFound: false,
+  agent: DEMO_AGENT,
+  schemaVersion: 1,
   startedAt: 1781800000000,
 };

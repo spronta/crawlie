@@ -75,8 +75,9 @@ export function StartView({ onStart }: { onStart: (c: CrawlConfig) => void }) {
       <span className="eyebrow">Open-source SEO + GEO crawler</span>
       <h1>Audit any site in seconds.</h1>
       <p>
-        Crawl a website for broken links, redirects, missing metadata, and 40+ SEO and
-        Generative-Engine checks — with plain-English guidance on every fix. All on your machine, free.
+        Crawl a website for broken links, redirects, missing metadata and 150+ SEO, GEO,
+        accessibility and AI-agent checks, with plain-English guidance on every fix. All on your
+        machine, free.
       </p>
 
       <form className="audit-card card" onSubmit={submit}>
