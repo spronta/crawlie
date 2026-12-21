@@ -175,7 +175,10 @@ pub fn page_seo_scores(pages: &[Page], issues: &[Issue]) -> Vec<u8> {
     let mut penalty: HashMap<String, f32> = HashMap::new();
     for i in issues {
         // GEO and Accessibility each have their own dedicated score.
-        if matches!(i.category, Category::Geo | Category::Accessibility) {
+        if matches!(
+            i.category,
+            Category::Geo | Category::Accessibility | Category::Agent
+        ) {
             continue;
         }
         let w = match i.severity {
@@ -292,10 +295,12 @@ pub fn health_score_n(page_count: usize, issues: &[Issue]) -> u8 {
     let mut seen: HashSet<(&str, &str)> = HashSet::new();
     // GEO and Accessibility each have their own dedicated score; don't let them
     // drag down technical health.
-    for i in issues
-        .iter()
-        .filter(|i| !matches!(i.category, Category::Geo | Category::Accessibility))
-    {
+    for i in issues.iter().filter(|i| {
+        !matches!(
+            i.category,
+            Category::Geo | Category::Accessibility | Category::Agent
+        )
+    }) {
         if !seen.insert((i.rule.as_str(), i.url.as_str())) {
             continue; // same rule on the same page: count once
         }
@@ -336,6 +341,9 @@ pub fn recompute(result: &mut CrawlResult) {
     result.summary.geo_score = site_geo_score(&result.pages);
     result.summary.a11y_score = site_a11y_score(&result.pages);
     result.summary.health_score = health_score(&result.pages, &result.issues);
+    if let Some(a) = &result.agent {
+        result.summary.agent_score = a.score;
+    }
     result.link_graph = build_link_graph(&result.pages);
 }
 

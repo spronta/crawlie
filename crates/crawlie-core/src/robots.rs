@@ -1,7 +1,7 @@
 //! Minimal robots.txt support: fetch, parse the rules for our user-agent, and
 //! answer allow/deny. Also surfaces declared sitemaps.
 
-use reqwest::Client;
+use crate::fetch::Http;
 use url::Url;
 
 #[derive(Clone)]
@@ -16,12 +16,79 @@ pub struct Robots {
     rules: Vec<Rule>,
     pub sitemaps: Vec<String>,
     pub found: bool,
+    /// `Crawl-delay` (seconds) from the group that applies to our user-agent.
+    pub crawl_delay: Option<f64>,
+    /// The robots.txt text as fetched, for per-bot evaluation.
+    pub body: Option<String>,
+}
+
+/// One `User-agent` group of a robots.txt: its agents (lowercased) and its
+/// directives as `(field, value)` pairs, field lowercased.
+pub(crate) type Group = (Vec<String>, Vec<(String, String)>);
+
+/// Split robots.txt text into user-agent groups.
+pub(crate) fn groups(text: &str) -> Vec<Group> {
+    let mut out: Vec<Group> = Vec::new();
+    let mut agents: Vec<String> = Vec::new();
+    let mut lines: Vec<(String, String)> = Vec::new();
+    let mut last_was_agent = false;
+    for raw in text.lines() {
+        let line = raw.split('#').next().unwrap_or("").trim();
+        let Some((field, value)) = line.split_once(':') else {
+            continue;
+        };
+        let field = field.trim().to_ascii_lowercase();
+        let value = value.trim().to_string();
+        if field == "user-agent" {
+            if !last_was_agent && !agents.is_empty() {
+                out.push((std::mem::take(&mut agents), std::mem::take(&mut lines)));
+            }
+            agents.push(value.to_ascii_lowercase());
+            last_was_agent = true;
+        } else {
+            if field != "sitemap" && !agents.is_empty() {
+                lines.push((field, value));
+            }
+            last_was_agent = false;
+        }
+    }
+    if !agents.is_empty() {
+        out.push((agents, lines));
+    }
+    out
+}
+
+/// `Crawl-delay` in seconds for `user_agent`: its own group first, else `*`.
+pub fn crawl_delay(text: &str, user_agent: &str) -> Option<f64> {
+    let token = user_agent
+        .split(['/', ' '])
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let gs = groups(text);
+    let pick = |want_star: bool| {
+        gs.iter()
+            .filter(|(agents, _)| {
+                agents.iter().any(|a| {
+                    if want_star {
+                        a == "*"
+                    } else {
+                        a != "*" && !token.is_empty() && a.contains(&token)
+                    }
+                })
+            })
+            .flat_map(|(_, lines)| lines.iter())
+            .find(|(f, _)| f == "crawl-delay")
+            .and_then(|(_, v)| v.parse::<f64>().ok())
+            .filter(|d| d.is_finite() && *d >= 0.0)
+    };
+    pick(false).or_else(|| pick(true))
 }
 
 impl Robots {
     /// Fetch and parse `/robots.txt` for `base`. Always returns a value; on any
     /// failure it's an empty (allow-all) ruleset with `found = false`.
-    pub async fn fetch(client: &Client, base: &Url, user_agent: &str) -> Robots {
+    pub async fn fetch(client: &Http, base: &Url, user_agent: &str) -> Robots {
         let Ok(mut current) = base.join("/robots.txt") else {
             return Robots::default();
         };
@@ -29,7 +96,7 @@ impl Robots {
         // sites 301 the apex to `www` (or http→https), and the robots.txt still
         // exists at the destination. Without this it reads as missing.
         for _ in 0..6 {
-            let resp = match client.get(current.clone()).send().await {
+            let resp = match client.get(&current).await {
                 Ok(r) => r,
                 Err(_) => return Robots::default(),
             };
@@ -41,7 +108,7 @@ impl Robots {
                     .and_then(|v| v.to_str().ok())
                     .and_then(|loc| current.join(loc).ok());
                 match next {
-                    Some(n) if n != current => {
+                    Some(n) if n != current && client.allows(&n) => {
                         current = n;
                         continue;
                     }
@@ -52,6 +119,8 @@ impl Robots {
                 let body = resp.text().await.unwrap_or_default();
                 let mut robots = Robots::parse(&body, user_agent);
                 robots.found = true;
+                robots.crawl_delay = crawl_delay(&body, user_agent);
+                robots.body = Some(body);
                 return robots;
             }
             return Robots::default();
@@ -148,7 +217,56 @@ impl Robots {
             rules,
             sitemaps,
             found: false,
+            crawl_delay: None,
+            body: None,
         }
+    }
+
+    /// The rules that apply to `agent` (a bare token such as `gptbot`), with
+    /// Robots Exclusion Protocol (RFC 9309) group selection: every group that
+    /// names the agent is merged; only when none does do the `*` groups apply.
+    /// Returns the rules and whether a group named the agent explicitly.
+    pub fn for_agent(text: &str, agent: &str) -> (Robots, bool) {
+        let token = agent.to_ascii_lowercase();
+        let gs = groups(text);
+        let named: Vec<&Group> = gs
+            .iter()
+            .filter(|(agents, _)| agents.iter().any(|a| a != "*" && *a == token))
+            .collect();
+        let explicit = !named.is_empty();
+        let chosen: Vec<&Group> = if explicit {
+            named
+        } else {
+            gs.iter()
+                .filter(|(agents, _)| agents.iter().any(|a| a == "*"))
+                .collect()
+        };
+        let mut rules = Vec::new();
+        for (_, lines) in chosen {
+            for (f, v) in lines {
+                match f.as_str() {
+                    "disallow" if !v.is_empty() => rules.push(Rule {
+                        allow: false,
+                        path: v.clone(),
+                    }),
+                    "allow" => rules.push(Rule {
+                        allow: true,
+                        path: v.clone(),
+                    }),
+                    _ => {}
+                }
+            }
+        }
+        (
+            Robots {
+                rules,
+                sitemaps: Vec::new(),
+                found: true,
+                crawl_delay: None,
+                body: None,
+            },
+            explicit,
+        )
     }
 
     /// Is `path` (path + query) allowed? Uses longest-match wins, Allow breaking

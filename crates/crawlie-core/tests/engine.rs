@@ -167,6 +167,7 @@ fn ok_page(url: &str) -> Page {
         final_url: url.into(),
         status: 200,
         redirect_chain: vec![],
+        redirect_blocked: None,
         content_type: Some("text/html".into()),
         response_time_ms: 100,
         size_bytes: 1000,
@@ -322,6 +323,7 @@ fn custom_issues_merge_into_summary_and_scores() {
         health_score: 100,
         geo_score: 0,
         a11y_score: 0,
+        agent_score: 0,
         avg_response_ms: 0,
         indexable_pages: 1,
         duplicate_pages: 0,
@@ -346,6 +348,8 @@ fn custom_issues_merge_into_summary_and_scores() {
         favicon: None,
         started_at: 0,
         custom_rules: vec![],
+        agent: None,
+        schema_version: 1,
     };
     let before_health = crawlie_core::scoring::health_score(&result.pages, &result.issues);
     result.summary.health_score = before_health;
@@ -885,6 +889,8 @@ fn recompute_heals_stale_scores_from_signals() {
     let mut result = CrawlResult {
         config: CrawlConfig::new("https://example.com"),
         custom_rules: vec![],
+        agent: None,
+        schema_version: 1,
         pages: vec![page],
         issues: vec![],
         broken_links: Vec::new(),
@@ -897,6 +903,7 @@ fn recompute_heals_stale_scores_from_signals() {
             health_score: 0,
             geo_score: 8,
             a11y_score: 100,
+            agent_score: 0,
             avg_response_ms: 0,
             indexable_pages: 1,
             duplicate_pages: 0,

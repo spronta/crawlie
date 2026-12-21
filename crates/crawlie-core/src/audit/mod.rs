@@ -391,6 +391,16 @@ pub fn audit_one(
                 Some(p.status.to_string()),
             ));
         }
+        if let Some(b) = &p.redirect_blocked {
+            out.push(issue(
+                "redirect-out-of-scope",
+                "Redirect Outside Crawl Scope",
+                Response,
+                Notice,
+                u,
+                Some(format!("{} {} → {} (not followed)", b.status, b.from, b.to)),
+            ));
+        }
         if p.redirect_chain.len() > 1 {
             out.push(issue(
                 "redirect-chain",
