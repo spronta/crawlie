@@ -8,7 +8,20 @@ Pushing a tag like `v0.1.0` will, in two independent tracks:
 2. Publish the main **`crawlie`** wrapper, which pulls in the one matching platform package via `optionalDependencies` (no install-time download, no Gatekeeper prompt).
 
 **GitHub Release (the desktop app — the only thing to download):**
-3. Build the **signed + notarized universal macOS `.dmg`** and attach it to the release, then publish the release.
+3. Build the **signed + notarized universal macOS `.dmg`** and attach it to the release, then publish the release. This part lives in [`mac-app.yml`](.github/workflows/mac-app.yml).
+
+### Releasing the Mac app on its own
+
+This makes a draft you can download and test before anyone else sees it, and leaves npm alone:
+
+```bash
+gh workflow run mac-app.yml -f step=build     # signed, notarized, on a draft release
+gh workflow run mac-app.yml -f step=publish   # make that draft public
+```
+
+The version comes from `tauri.conf.json` and the release text from `CHANGELOG.md`. To publish the matching npm packages later, run `gh workflow run release.yml --ref v1.1.0` with that version's tag.
+
+The download is always called `Crawlie.dmg`, so `https://github.com/spronta/crawlie/releases/latest/download/Crawlie.dmg` never changes.
 
 > The two tracks are independent: **npm publishes even if the signed desktop build fails** (e.g. an Apple secret is missing). The CLI never blocks on signing.
 

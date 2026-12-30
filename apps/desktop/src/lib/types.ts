@@ -53,6 +53,17 @@ export interface CrawlConfig {
   render: boolean;
   /** Extra settle delay (ms) after navigation for late hydration; only used when render is on. */
   renderWaitMs: number;
+  extract?: Extractor[];
+  /** JavaScript to run on every page once it has loaded (render only). */
+  renderJs?: string;
+  allowedHosts?: string[];
+  strictScope?: boolean;
+  maxRedirects?: number;
+  autoThrottle?: boolean;
+  delayMs?: number;
+  agentChecks?: boolean;
+  probeBots?: boolean;
+  rules?: { disable?: string[]; severity?: Record<string, Severity> };
 }
 
 export interface Redirect {
@@ -143,7 +154,37 @@ export interface Page {
   /** Flesch Reading Ease, when the page had enough English text to score. */
   readability?: number | null;
   error: string | null;
+  /** Every link on the page with its words and where it sits. */
+  linkMeta?: Array<{ url: string; anchor: string; region: string }>;
+  a11y?: A11ySignals;
+  schemaValidations?: Array<{ typeName: string; missingRequired: string[]; missingRecommended: string[] }>;
+  invalidJsonld?: number;
+  extractions?: Array<{ name: string; values: string[] }>;
+  rendered?: boolean;
+  preRenderWordCount?: number | null;
 }
+
+export interface A11ySignals {
+  linksNoText: number;
+  linksTotal: number;
+  buttonsNoText: number;
+  buttonsTotal: number;
+  inputsNoLabel: number;
+  controlsTotal: number;
+  iframesNoTitle: number;
+  positiveTabindex: number;
+  skippedHeading: boolean;
+  viewportBlocksZoom: boolean;
+  emptyHeadings: number;
+  invalidLang: boolean;
+  deprecatedTags: number;
+  contrastFailures: number;
+  contrastChecked: number;
+  score: number;
+}
+
+/** Something to pull out of every page: by CSS selector, or by pattern. */
+export interface Extractor { name: string; css?: string; attr?: string; regex?: string }
 
 /** Lab Core Web Vitals captured during a rendered crawl. */
 export interface WebVitals {
@@ -471,6 +512,7 @@ export interface CrawlDiff {
 
 export type CrawlEvent =
   | { type: "started"; url: string }
+  | { type: "page"; url: string; title: string | null; status: number; depth: number; html: boolean }
   | { type: "progress"; crawled: number; discovered: number; queued: number; current: string }
   | { type: "meta"; maxPages: number; capped: boolean }
   | { type: "done"; summary: Summary };
@@ -528,7 +570,7 @@ export const DEFAULT_CONFIG: CrawlConfig = {
   url: "",
   mode: "site",
   urls: [],
-  maxPages: 500,
+  maxPages: 5000,
   maxDepth: 16,
   concurrency: 16,
   timeoutSecs: 15,

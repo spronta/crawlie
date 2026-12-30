@@ -3,6 +3,9 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  # Publish only the npm packages for a version whose Mac app is already out:
+  # gh workflow run release.yml --ref v1.1.0
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -101,85 +104,12 @@ jobs:
         working-directory: npm
         run: npm publish --access public
 
-  # ── GitHub Release: the desktop app is the only installer to download ──
-
-  create-release:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-      - name: Create draft release
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1 || \
-          gh release create "${GITHUB_REF_NAME}" \
-            --title "crawlie ${GITHUB_REF_NAME}" \
-            --notes "**CLI + MCP:** \`npm i -g crawlie\`. **Desktop app:** download the signed .dmg below." \
-            --draft
-
-  # Signed + notarized universal macOS desktop app.
-  desktop:
-    needs: create-release
-    runs-on: macos-15-intel
-    # Notarization normally finishes in minutes; cap it so a stalled Apple notary
-    # service fails fast instead of burning ~6h of (10x-priced) macOS runner time.
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: "apps/desktop/src-tauri -> target"
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-      - name: Install frontend deps
-        working-directory: apps/desktop
-        run: pnpm install --frozen-lockfile
-      - name: Build signed desktop app
-        uses: tauri-apps/tauri-action@v0
-        env:
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          # Updater signing — set these repo secrets from `pnpm tauri signer generate`.
-          # The matching public key must be in apps/desktop/src-tauri/tauri.conf.json
-          # (plugins.updater.pubkey). With these present, tauri-action emits the
-          # signed update bundle (.app.tar.gz + .sig) and a latest.json manifest.
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        with:
-          # Build only — produces the signed .dmg and the signed updater bundle
-          # (.app.tar.gz + .sig). The next step publishes them and writes
-          # latest.json; tauri-action's own publish can't target the draft
-          # release the create-release job makes.
-          projectPath: apps/desktop
-          args: --target universal-apple-darwin
-      - name: Upload installer + publish release
-        shell: bash
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          base=apps/desktop/src-tauri/target/universal-apple-darwin/release/bundle
-          ver="${GITHUB_REF_NAME#v}"
-          tarball="$base/macos/crawlie.app.tar.gz"
-          sig=$(cat "$tarball.sig")
-          url="https://github.com/spronta/crawlie/releases/download/${GITHUB_REF_NAME}/crawlie.app.tar.gz"
-          # latest.json is what the in-app updater fetches (endpoint:
-          # releases/latest/download/latest.json). Universal build → both arches
-          # point at the same signed tarball. Built with jq to avoid quoting bugs.
-          jq -n --arg ver "$ver" --arg sig "$sig" --arg url "$url" \
-            --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-            '{version:$ver, pub_date:$date, platforms:{"darwin-aarch64":{signature:$sig,url:$url},"darwin-x86_64":{signature:$sig,url:$url}}}' \
-            > latest.json
-          gh release upload "${GITHUB_REF_NAME}" "$base"/dmg/*.dmg "$tarball" latest.json --clobber
-          gh release edit "${GITHUB_REF_NAME}" --draft=false --latest
+  # ── GitHub Release: the Mac app is the only installer to download ──
+  mac-app:
+    if: github.event_name == 'push'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/mac-app.yml
+    with:
+      step: both
+    secrets: inherit

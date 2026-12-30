@@ -1,11 +1,12 @@
 {
   "name": "crawlie-desktop",
   "private": true,
-  "version": "1.0.1",
+  "version": "1.1.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "share": "vite build -c vite.share.config.ts",
+    "dev": "pnpm share && vite",
+    "build": "tsc --noEmit && pnpm share && vite build",
     "preview": "vite preview",
     "tauri": "tauri"
   },
@@ -16,15 +17,19 @@
     "@tauri-apps/plugin-opener": "^2.5.4",
     "@tauri-apps/plugin-process": "^2.0.0",
     "@tauri-apps/plugin-updater": "^2.0.0",
+    "clsx": "^2.1.1",
     "lucide-react": "^0.460.0",
+    "radix-ui": "^1.10.1",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   },
   "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
     "@tauri-apps/cli": "^2.0.0",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
     "@vitejs/plugin-react": "^4.3.4",
+    "tailwindcss": "^4.3.5",
     "typescript": "^5.6.3",
     "vite": "^5.4.11"
   }

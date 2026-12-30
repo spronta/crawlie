@@ -124,6 +124,21 @@ mod extract_tests {
     }
 
     #[test]
+    fn empty_alt_marks_a_decorative_image_and_is_not_missing() {
+        let html = "<!doctype html><html><head><title>t</title></head><body>\
+            <img src=\"swirl.svg\" alt=\"\"><img src=\"chart.png\">\
+            <img src=\"team.jpg\" alt=\"The team\"></body></html>";
+        let p = parse_html(
+            html,
+            &Url::parse("https://example.com/").unwrap(),
+            "example.com",
+            &[],
+        );
+        assert_eq!(p.images_total, 3);
+        assert_eq!(p.images_missing_alt, 1, "only the one with no alt at all");
+    }
+
+    #[test]
     fn link_meta_captures_anchor_and_region() {
         let html = "<!doctype html><html><head><title>t</title></head><body>\
             <nav><a href=\"/pricing\">Pricing</a></nav>\
@@ -767,8 +782,9 @@ pub fn parse_html(body: &str, final_url: &Url, host: &str, extractors: &[Extract
     for el in doc.select(&sel("img")) {
         images_total += 1;
         let v = el.value();
-        let alt = v.attr("alt");
-        if alt.map(|a| a.trim().is_empty()).unwrap_or(true) {
+        // An empty alt="" is the right way to mark a decorative image, so only
+        // images that leave it out altogether are missing one.
+        if v.attr("alt").is_none() {
             images_missing_alt += 1;
         }
         if v.attr("width").is_none() || v.attr("height").is_none() {

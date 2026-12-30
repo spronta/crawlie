@@ -1172,6 +1172,16 @@ pub enum CrawlEvent {
     Started {
         url: String,
     },
+    /// One page was read. Sent as it happens, so a UI can show the site filling
+    /// in before the audit has finished.
+    Page {
+        url: String,
+        title: Option<String>,
+        status: u16,
+        depth: usize,
+        /// A page people can look at (an HTML answer), not a file or an error.
+        html: bool,
+    },
     Progress {
         crawled: usize,
         discovered: usize,

@@ -123,7 +123,7 @@ const CONTRAST_JS: &str = r#"
 /// order when the caller doesn't pin one. Returned to both impls so the error
 /// path can hint at what was searched.
 #[cfg(feature = "render")]
-fn detect_chrome() -> Option<String> {
+pub(crate) fn detect_chrome() -> Option<String> {
     const CANDIDATES: &[&str] = &[
         // macOS
         "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",

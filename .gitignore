@@ -13,3 +13,4 @@ apps/desktop/src-tauri/target
 # Misc
 .DS_Store
 *.log
+apps/desktop/public/share.html

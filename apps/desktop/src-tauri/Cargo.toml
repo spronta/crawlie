@@ -1,7 +1,7 @@
 [package]
 name = "crawlie-desktop"
 description = "crawlie desktop app — fast OSS technical SEO crawler."
-version = "1.0.1"
+version = "1.1.0"
 edition = "2021"
 license = "MIT"
 
@@ -18,10 +18,15 @@ tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
 tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
 tokio = { version = "1", features = ["full"] }
 url = "2"
+base64 = "0.22"
+futures = "0.3"
+dirs = "6"
+toml_edit = "0.25"
 crawlie-core = { path = "../../../crates/crawlie-core", features = ["render"] }
+crawlie-mcp = { path = "../../../crates/crawlie-mcp" }
 
 # Stand alone from the root cargo workspace so root builds stay lean.
 [workspace]

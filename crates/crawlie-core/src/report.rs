@@ -51,6 +51,8 @@ CREATE TABLE IF NOT EXISTS issues (
 );
 CREATE INDEX IF NOT EXISTS idx_pages_crawl  ON pages(crawl_id);
 CREATE INDEX IF NOT EXISTS idx_issues_crawl ON issues(crawl_id);
+CREATE INDEX IF NOT EXISTS idx_pages_page   ON pages(crawl_id, url);
+CREATE INDEX IF NOT EXISTS idx_issues_page  ON issues(crawl_id, url, rule);
 CREATE INDEX IF NOT EXISTS idx_crawls_time  ON crawls(created_at DESC);
 ";
 

@@ -620,8 +620,8 @@ pub async fn fetch_capped(
 }
 
 /// Liveness check that follows redirects (the client has auto-redirects
-/// disabled), returning the *final* HTTP status. Uses HEAD, falling back to GET
-/// when a server rejects HEAD; returns `0` for connection-level failures.
+/// disabled), returning the *final* HTTP status. Uses HEAD, and checks any
+/// failure again with GET; returns `0` for connection-level failures.
 ///
 /// Following redirects matters for special-file detection (robots.txt,
 /// sitemap.xml, llms.txt): many sites 301 the apex to `www` (or http→https), so
@@ -633,19 +633,17 @@ pub async fn fetch_capped(
 pub async fn check_status(client: &Http, url: &Url) -> u16 {
     let mut current = url.clone();
     for _ in 0..6 {
+        // Plenty of servers get HEAD wrong: some reject it, and some (Bluesky
+        // for one) say 404 for pages that open fine. Never call a link broken
+        // until a normal GET has failed too.
         let resp = match client.head(&current).await {
-            Ok(r) => r,
-            Err(_) => return 0,
-        };
-        // Some servers reject HEAD — retry the same URL with GET.
-        let (status, resp) = if matches!(resp.status().as_u16(), 405 | 501) {
-            match client.get(&current).await {
-                Ok(r) => (r.status().as_u16(), r),
+            Ok(r) if r.status().as_u16() < 400 => r,
+            _ => match client.get(&current).await {
+                Ok(r) => r,
                 Err(_) => return 0,
-            }
-        } else {
-            (resp.status().as_u16(), resp)
+            },
         };
+        let status = resp.status().as_u16();
 
         if (300..400).contains(&status) {
             if let Some(next) = resp
@@ -712,6 +710,34 @@ mod tests {
 
     const HTML: &str =
         "<html><head><title>Hi</title></head><body>hello compressed world</body></html>";
+
+    /// A server that says 404 to every HEAD, and answers GET with 200 for
+    /// `/fine` and 404 for anything else.
+    async fn serve_bad_head() -> u16 {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                let mut buf = [0u8; 1024];
+                let n = sock.read(&mut buf).await.unwrap_or(0);
+                let fine = buf[..n].starts_with(b"GET /fine ");
+                let status = if fine { "200 OK" } else { "404 Not Found" };
+                let head =
+                    format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                let _ = sock.write_all(head.as_bytes()).await;
+            }
+        });
+        port
+    }
+
+    #[tokio::test]
+    async fn a_link_is_only_broken_if_a_normal_visit_fails_too() {
+        let port = serve_bad_head().await;
+        let client = build_client("crawlie-test", 5).unwrap();
+        let at = |p: &str| Url::parse(&format!("http://127.0.0.1:{port}{p}")).unwrap();
+        assert_eq!(check_status(&client, &at("/fine")).await, 200);
+        assert_eq!(check_status(&client, &at("/gone")).await, 404);
+    }
 
     /// Serve a single canned HTTP/1.1 response carrying `body` with the given
     /// `Content-Encoding`, then close. Returns the bound port.
