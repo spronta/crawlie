@@ -1,5 +1,7 @@
 <div align="center">
 
+<a href="https://www.spronta.com/crawlie/?utm_source=github&utm_medium=readme&utm_campaign=crawlie-mac"><img src="docs/crawlie-banner.webp" width="100%" alt="Crawlie for Mac. See every page of your website, and what to fix. Download it or learn more."></a>
+
 # crawlie
 
 **The fast, free, open-source SEO, GEO and agent-readiness crawler — built for humans and agents.**
@@ -29,7 +31,7 @@ Crawl any site for broken links, redirects, missing metadata, AI-search gaps and
 
 </div>
 
-![The Crawlie Mac app showing all 116 pages of a website on one map, with a to-do list and four scores](docs/screenshot.png)
+<a href="https://www.youtube.com/watch?v=uPF7E-sLt7s"><img src="docs/crawlie-film.webp" width="100%" alt="Watch the Crawlie film on YouTube, 42 seconds"></a>
 
 ### Built by Spronta
 
@@ -244,6 +246,8 @@ crawlie fixes that. It's free, it's local-first, it's agent-native, and every is
 ---
 
 ## Desktop app
+
+![The Crawlie Mac app showing all 116 pages of a website on one map, with a to-do list and four scores](docs/screenshot.png)
 
 [Download Crawlie for Mac](https://github.com/spronta/crawlie/releases/latest/download/Crawlie.dmg). Type in an address and it reads every page, draws the whole site as one map and tells you what to fix.
 
