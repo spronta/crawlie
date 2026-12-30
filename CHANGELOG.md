@@ -4,6 +4,31 @@ All notable changes to crawlie are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-30
+
+A completely new Mac app. Type in an address and it reads every page, draws the whole site as one map and tells you what to fix.
+
+### Added
+- **The map.** Every page as a small picture, grouped by section. Zoom, pan and double-click to go into a page. Pictures are taken with Chrome, so you need Chrome, Chromium or Edge installed to see them.
+- **A to-do list in plain English**, most important first. Pick a problem and the pages that have it light up on the map.
+- **How to fix it, everywhere.** Every problem says why it matters and what to do, with a prompt you can copy for Claude for one problem, one page or the whole site.
+- **Connect your agent.** One button each for Claude Code, Codex, Cursor, the Claude app and others. Your agent can see what Crawlie found, know which page you have open and check its own work. The app is its own MCP server, so there's nothing else to install.
+- **Layers.** The site in 3D by how many clicks each page is from home, including pages you can't click to at all.
+- **25 tables** with filters, columns and spreadsheet export.
+- **Save the map as one file** that anyone can open in a browser.
+- **An Update button** that installs the new version and opens Crawlie again on the site you had open.
+- **`whats_open`**, a new MCP tool that says which site and page are open in the app.
+- A stable download address: `https://github.com/spronta/crawlie/releases/latest/download/Crawlie.dmg`.
+
+### Fixed
+- **Working links reported as broken.** Some servers, Bluesky's for one, answer 404 to a `HEAD` request for pages that open fine. Crawlie now only calls a link broken when a normal visit fails too.
+- **Compressed `robots.txt` files** were read as noise, so their rules were ignored and their sitemaps missed.
+- **`alt=""` no longer counts as a missing description.** It's the right way to mark a decorative image.
+
+### Changed
+- The Mac app needs macOS 13.3 or newer.
+- These fixes are in the source for the CLI and MCP server too. Their npm packages are released separately.
+
 ## [1.0.1] - 2026-12-21
 
 - Updated the CLI examples, desktop screenshot and Spronta links in the READMEs.

@@ -85,6 +85,9 @@ pub fn crawl_delay(text: &str, user_agent: &str) -> Option<f64> {
     pick(false).or_else(|| pick(true))
 }
 
+/// Far more than any real robots.txt; crawlers only have to read 500 KB.
+const MAX_ROBOTS_BYTES: usize = 2 * 1024 * 1024;
+
 impl Robots {
     /// Fetch and parse `/robots.txt` for `base`. Always returns a value; on any
     /// failure it's an empty (allow-all) ruleset with `found = false`.
@@ -116,7 +119,19 @@ impl Robots {
                 }
             }
             if status.is_success() {
-                let body = resp.text().await.unwrap_or_default();
+                // The client leaves bodies compressed, so unpack this one. Read
+                // as it comes, a brotli or gzip robots.txt is noise: its rules
+                // would be ignored and its sitemaps missed.
+                let encoding = resp
+                    .headers()
+                    .get(reqwest::header::CONTENT_ENCODING)
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::to_owned);
+                let raw = crate::fetch::read_body_capped(resp, MAX_ROBOTS_BYTES)
+                    .await
+                    .unwrap_or_default();
+                let text = crate::fetch::decode_body(&raw, encoding.as_deref(), MAX_ROBOTS_BYTES);
+                let body = String::from_utf8_lossy(&text).into_owned();
                 let mut robots = Robots::parse(&body, user_agent);
                 robots.found = true;
                 robots.crawl_delay = crawl_delay(&body, user_agent);
@@ -318,5 +333,43 @@ fn path_matches(pattern: &str, path: &str) -> bool {
         pos == path.len()
     } else {
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+
+    #[tokio::test]
+    async fn follows_the_rules_in_a_compressed_robots_file() {
+        let text =
+            b"User-agent: *\nDisallow: /private\nSitemap: https://example.com/sitemap-index.xml\n";
+        let mut packed = Vec::new();
+        brotli::CompressorWriter::new(&mut packed, 4096, 5, 22)
+            .write_all(text)
+            .unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0_u8; 1024];
+            let _ = stream.read(&mut request);
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Encoding: br\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                packed.len()
+            )
+            .unwrap();
+            stream.write_all(&packed).unwrap();
+        });
+        let client = crate::fetch::build_client("crawlie-test", 5).unwrap();
+        let base = Url::parse(&format!("http://{address}/")).unwrap();
+        let robots = Robots::fetch(&client, &base, "crawlie-test").await;
+        server.join().unwrap();
+        assert!(robots.found);
+        assert!(!robots.allowed("/private/page"));
+        assert!(robots.allowed("/open"));
+        assert_eq!(robots.sitemaps, ["https://example.com/sitemap-index.xml"]);
     }
 }

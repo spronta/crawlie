@@ -26,6 +26,7 @@ pub mod knowledge;
 pub mod logs;
 pub mod pagestore;
 pub mod parse;
+pub mod pictures;
 pub mod priority;
 pub mod render;
 pub mod report;

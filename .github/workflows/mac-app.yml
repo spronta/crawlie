@@ -1,0 +1,136 @@
+name: Mac app
+
+# Signs the Mac app, has Apple check it, and puts it on a GitHub release.
+#
+#   gh workflow run mac-app.yml -f step=build     a draft release nobody else can see
+#   gh workflow run mac-app.yml -f step=publish   make that draft public
+#
+# Publishing here uses the workflow's own token, so the new tag doesn't start
+# the Release workflow and the npm packages stay as they are.
+on:
+  workflow_dispatch:
+    inputs:
+      step:
+        description: build makes a draft to test, publish makes that draft public
+        type: choice
+        options: [build, publish, both]
+        default: build
+  workflow_call:
+    inputs:
+      step:
+        type: string
+        default: both
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    if: inputs.step != 'publish'
+    runs-on: macos-15-intel
+    # Apple normally answers in minutes. Cap it so a stalled check fails fast.
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "apps/desktop/src-tauri -> target"
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install frontend deps
+        working-directory: apps/desktop
+        run: pnpm install --frozen-lockfile
+      - name: Build, sign and notarize
+        uses: tauri-apps/tauri-action@v0
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          # The matching public key is plugins.updater.pubkey in tauri.conf.json.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          projectPath: apps/desktop
+          args: --target universal-apple-darwin
+      - name: Notarize the disk image and check everything
+        shell: bash
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          base=apps/desktop/src-tauri/target/universal-apple-darwin/release/bundle
+          mkdir -p out
+          cp "$base"/dmg/*.dmg out/Crawlie.dmg
+          cp "$base/macos/Crawlie.app.tar.gz" "$base/macos/Crawlie.app.tar.gz.sig" out/
+          xcrun notarytool submit out/Crawlie.dmg --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait --timeout 15m
+          xcrun stapler staple out/Crawlie.dmg
+          xcrun stapler validate out/Crawlie.dmg
+          mkdir -p image && hdiutil attach -nobrowse -readonly -mountpoint "$PWD/image" out/Crawlie.dmg
+          app=image/Crawlie.app
+          codesign --verify --deep --strict --verbose=2 "$app"
+          xcrun stapler validate "$app"
+          spctl --assess --type execute --verbose=2 "$app"
+          lipo "$app/Contents/MacOS/crawlie-desktop" -verify_arch arm64 x86_64
+          want=$(jq -r .version apps/desktop/src-tauri/tauri.conf.json)
+          got=$(defaults read "$PWD/$app/Contents/Info.plist" CFBundleShortVersionString)
+          test "$want" = "$got"
+          hdiutil detach image
+      - name: Put it on a draft release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          ver=$(jq -r .version apps/desktop/src-tauri/tauri.conf.json); tag="v$ver"
+          # Never touch a release people can already download.
+          state=$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null || echo none)
+          if [ "$state" = false ]; then echo "$tag is already public"; exit 1; fi
+          # This version's part of the changelog is what the release says.
+          awk -v v="## [$ver]" 'index($0,v)==1{on=1;next} /^## \[/{on=0} on' CHANGELOG.md > notes.md
+          test -s notes.md
+          if [ "$state" = none ]; then
+            gh release create "$tag" --draft --target "$GITHUB_SHA" --title "Crawlie $ver" --notes-file notes.md
+          else
+            gh release edit "$tag" --draft --target "$GITHUB_SHA" --title "Crawlie $ver" --notes-file notes.md
+          fi
+          # What the app's Update button reads.
+          url="https://github.com/$GH_REPO/releases/download/$tag/Crawlie.app.tar.gz"
+          jq -n --arg ver "$ver" --arg sig "$(cat out/Crawlie.app.tar.gz.sig)" --arg url "$url" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            '{version:$ver, pub_date:$date, platforms:{"darwin-aarch64":{signature:$sig,url:$url},"darwin-x86_64":{signature:$sig,url:$url}}}' > out/latest.json
+          gh release upload "$tag" out/Crawlie.dmg out/Crawlie.app.tar.gz out/latest.json --clobber
+
+  publish:
+    needs: build
+    if: always() && inputs.step != 'build' && (needs.build.result == 'success' || needs.build.result == 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Make the draft public
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag="v$(jq -r .version apps/desktop/src-tauri/tauri.conf.json)"
+          names=$(gh release view "$tag" --json assets --jq '[.assets[].name]|sort|join(",")')
+          test "$names" = "Crawlie.app.tar.gz,Crawlie.dmg,latest.json"
+          gh release edit "$tag" --draft=false --latest

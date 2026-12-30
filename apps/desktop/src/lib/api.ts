@@ -96,6 +96,73 @@ export async function exportHtml(result: CrawlResult): Promise<string | null> {
   return null;
 }
 
+// ===== Pictures of pages =====
+
+export type PictureEvent = { url: string; device: "desktop" | "phone"; key: string | null; at: number; left: number };
+export type SavedPicture = { url: string; device: "desktop" | "phone"; key: string; at: number };
+/** Something on a page picture, in page pixels from the top left. */
+export type PageMark = { kind: string; x: number; y: number; w: number; h: number; value: string };
+export type WholePage = { key: string; at: number; width: number; height: number; marks: PageMark[] };
+
+/** Whether this computer has a browser to take pictures with. */
+export async function picturesAvailable(): Promise<boolean> {
+  return isTauri() ? invoke<boolean>("pictures_available") : false;
+}
+export async function havePictures(site: string, urls: string[]): Promise<SavedPicture[]> {
+  return isTauri() ? invoke<SavedPicture[]>("saved_pictures", { site, urls }) : [];
+}
+/** The newest pictures from every site checked so far. */
+export async function recentPictures(most: number): Promise<{ site: string; key: string; at: number }[]> {
+  return isTauri() ? invoke("recent_pictures", { most }) : [];
+}
+export async function takePictures(site: string, urls: string[], device: "desktop" | "phone"): Promise<void> {
+  if (isTauri()) await invoke("take_pictures", { site, urls, device });
+}
+export async function takeWholePage(site: string, url: string, device: "desktop" | "phone", fresh = false): Promise<WholePage> {
+  if (!isTauri()) throw new Error("Pictures need the Crawlie app.");
+  return invoke<WholePage>("take_whole_page", { site, url, device, fresh });
+}
+export async function stopPictures(): Promise<void> {
+  if (isTauri()) await invoke("stop_pictures");
+}
+export async function onPicture(fn: (e: PictureEvent) => void): Promise<() => void> {
+  if (!isTauri()) return () => {};
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<PictureEvent>("picture", (e) => fn(e.payload));
+}
+export async function onPicturesUnavailable(fn: (why: string) => void): Promise<() => void> {
+  if (!isTauri()) return () => {};
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<string>("pictures-unavailable", (e) => fn(e.payload));
+}
+const PIC = typeof navigator !== "undefined" && /Windows/.test(navigator.userAgent) ? "http://pic.localhost" : "pic://localhost";
+/** Address of a saved picture inside the app window. */
+export const pictureUrl = (site: string, name: string, at: number): string =>
+  window.CRAWLIE_PICTURES?.[name.slice(0, -2)] ?? `${PIC}/${site.toLowerCase().replace(/[^a-z0-9.]/g, "-")}/${name}.webp?${at}`;
+/** Saved pictures as base64, in the order asked for. */
+export async function pictureData(site: string, names: string[]): Promise<(string | null)[]> {
+  return isTauri() ? invoke<(string | null)[]>("picture_data", { site, names }) : names.map(() => null);
+}
+
+// ===== Saving and copying =====
+
+/** Save a file to Downloads. Returns its path, or null in a browser. */
+export async function saveFile(name: string, text: string): Promise<string | null> {
+  if (isTauri()) return invoke<string>("save_file", { name, text });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text]));
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  return null;
+}
+/** Show a saved file in Finder or Explorer. */
+export async function revealFile(path: string): Promise<void> {
+  if (!isTauri()) return;
+  const { revealItemInDir } = await import("@tauri-apps/plugin-opener");
+  await revealItemInDir(path);
+}
+
 const DAY = 86_400_000;
 const DEMO_REPORTS: ReportMeta[] = [
   {
@@ -189,41 +256,35 @@ export async function appVersion(): Promise<string> {
 
 export type UpdateInfo = {
   version: string;
-  notes?: string;
-  /** Download + install the update, reporting 0–100% progress. */
-  install: (onProgress?: (pct: number) => void) => Promise<void>;
+  /** Download + install the update, reporting how much has arrived from 0 to 1. */
+  install: (onProgress?: (part: number) => void) => Promise<void>;
 };
 
-/** Check for an update via the Tauri updater plugin. Returns null when no update
- *  is available, when not in Tauri, or when the updater isn't configured yet
- *  (e.g. dev builds with no signing key) — callers can fall back to a link. */
+/** Check for an update via the Tauri updater plugin. Returns null when this is
+ *  the latest version, and throws when it couldn't find out. */
 export async function checkForUpdate(): Promise<UpdateInfo | null> {
   if (!isTauri()) return null;
-  try {
-    const { check } = await import("@tauri-apps/plugin-updater");
-    const update = await check();
-    if (!update) return null;
-    return {
-      version: update.version,
-      notes: update.body ?? undefined,
-      install: async (onProgress) => {
-        let total = 0;
-        let got = 0;
-        await update.downloadAndInstall((ev) => {
-          if (ev.event === "Started") {
-            total = ev.data.contentLength ?? 0;
-          } else if (ev.event === "Progress") {
-            got += ev.data.chunkLength;
-            if (total && onProgress) onProgress(Math.min(100, Math.round((got / total) * 100)));
-          } else if (ev.event === "Finished") {
-            onProgress?.(100);
-          }
-        });
-      },
-    };
-  } catch {
-    return null;
-  }
+  const { check } = await import("@tauri-apps/plugin-updater");
+  const update = await check({ timeout: 20_000 });
+  if (!update) return null;
+  return {
+    version: update.version,
+    install: async (onProgress) => {
+      let total = 0, got = 0;
+      await update.downloadAndInstall((ev) => {
+        if (ev.event === "Started") total = ev.data.contentLength ?? 0;
+        else if (ev.event === "Progress") { got += ev.data.chunkLength; if (total) onProgress?.(Math.min(1, got / total)); }
+        else onProgress?.(1);
+      });
+    },
+  };
+}
+
+/** When somebody picks "Check for Updates…" in the menu bar. */
+export async function onAskedForUpdate(f: () => void): Promise<() => void> {
+  if (!isTauri()) return () => {};
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen("look-for-update", f);
 }
 
 /** Relaunch the app to finish applying an installed update. */
@@ -259,9 +320,20 @@ async function runDemo(config: CrawlConfig, onEvent: (e: CrawlEvent) => void): P
   onEvent({ type: "started", url: result.config.url });
   for (let i = 0; i < total; i++) {
     await new Promise((r) => setTimeout(r, 80));
+    const p = result.pages[i];
+    onEvent({ type: "page", url: p.finalUrl, title: p.title, status: p.status, depth: p.depth, html: true });
     onEvent({ type: "progress", crawled: i + 1, discovered: total, queued: total - i - 1, current: result.pages[i].url });
   }
   await new Promise((r) => setTimeout(r, 180));
   onEvent({ type: "done", summary: result.summary });
   return result;
 }
+
+// ===== Coding agents =====
+
+export interface Agent { id: string; name: string; /** What to do once it's connected. */ next: string; state: "off" | "on" | "other" }
+export async function listAgents(): Promise<Agent[]> { return isTauri() ? invoke<Agent[]>("list_agents") : []; }
+export async function connectAgent(id: string, on: boolean): Promise<void> { if (isTauri()) await invoke("connect_agent", { id, on }); }
+export async function agentSetup(): Promise<string> { return isTauri() ? invoke<string>("agent_setup") : ""; }
+/** Tell connected agents what's on screen. */
+export async function setOpen(now: unknown | null): Promise<void> { if (isTauri()) await invoke("set_open", { now }); }

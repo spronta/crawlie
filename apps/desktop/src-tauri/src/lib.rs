@@ -2,12 +2,18 @@
 //! that stream progress, plus saved-report history backed by the core
 //! `ReportStore` in the app data directory.
 
+mod agents;
+mod pictures;
+
 use crawlie_core::{
     crawl, report_html, CancelToken, CrawlConfig, CrawlDiff, CrawlResult, ReportMeta, ReportStore,
 };
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::Mutex;
+use tauri::menu::Menu;
+#[cfg(target_os = "macos")]
+use tauri::menu::MenuItem;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 #[derive(Default)]
@@ -69,6 +75,18 @@ fn store(app: &AppHandle) -> ReportStore {
     ReportStore::new(dir)
 }
 
+/// Drop the full page text before a crawl goes to the window. It's most of the
+/// size and the window never shows it. The saved report keeps it.
+fn lighten(mut result: CrawlResult) -> CrawlResult {
+    for p in &mut result.pages {
+        p.text = None;
+        p.search_text = None;
+        p.search_sections = Vec::new();
+        p.headings = Vec::new();
+    }
+    result
+}
+
 /// Run a crawl, emitting `crawl-event` to the webview, then auto-save it to
 /// history. Returns the full result.
 #[tauri::command]
@@ -96,7 +114,7 @@ async fn start_crawl(app: AppHandle, config: CrawlConfig) -> Result<CrawlResult,
     if let Ok(r) = &result {
         let _ = store(&app).save(r);
     }
-    result
+    result.map(lighten)
 }
 
 #[tauri::command]
@@ -107,24 +125,24 @@ fn cancel_crawl(state: State<'_, CrawlState>) {
 }
 
 #[tauri::command]
-fn list_reports(app: AppHandle) -> Vec<ReportMeta> {
+async fn list_reports(app: AppHandle) -> Vec<ReportMeta> {
     store(&app).list()
 }
 
 #[tauri::command]
-fn load_report(app: AppHandle, id: String) -> Option<CrawlResult> {
-    store(&app).load(&id)
+async fn load_report(app: AppHandle, id: String) -> Option<CrawlResult> {
+    store(&app).load(&id).map(lighten)
 }
 
 #[tauri::command]
-fn delete_report(app: AppHandle, id: String) -> Result<(), String> {
+async fn delete_report(app: AppHandle, id: String) -> Result<(), String> {
     store(&app).delete(&id).map_err(|e| e.to_string())
 }
 
 /// Compare two saved crawls (crawl-over-crawl trend). Returns `None` if either
 /// id is unknown.
 #[tauri::command]
-fn diff_reports(
+async fn diff_reports(
     app: AppHandle,
     old_id: String,
     new_id: String,
@@ -137,7 +155,7 @@ fn diff_reports(
 /// Render a shareable, self-contained HTML report and save it (to Downloads if
 /// possible). Returns the absolute path written.
 #[tauri::command]
-fn save_html_report(app: AppHandle, result: CrawlResult) -> Result<String, String> {
+async fn save_html_report(app: AppHandle, result: CrawlResult) -> Result<String, String> {
     let html = report_html::render(&result);
     let host = url::Url::parse(&result.config.url)
         .ok()
@@ -156,12 +174,79 @@ fn save_html_report(app: AppHandle, result: CrawlResult) -> Result<String, Strin
     Ok(path.to_string_lossy().to_string())
 }
 
+/// Save a map, spreadsheet or report to Downloads without replacing an older
+/// one. Returns where it went.
+#[tauri::command]
+async fn save_file(app: AppHandle, name: String, text: String) -> Result<String, String> {
+    let name: String = name
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || " -._()".contains(c) {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let name = name.trim_matches(['.', ' ', '-']);
+    let (stem, kind) = name.rsplit_once('.').ok_or("that file has no type")?;
+    if !["html", "csv", "json", "xml"].contains(&kind) {
+        return Err("that kind of file can't be saved".into());
+    }
+    let dir = app
+        .path()
+        .download_dir()
+        .or_else(|_| app.path().app_data_dir())
+        .map_err(|e| e.to_string())?;
+    let _ = std::fs::create_dir_all(&dir);
+    let mut path = dir.join(name);
+    let mut n = 2;
+    while path.exists() {
+        path = dir.join(format!("{stem} {n}.{kind}"));
+        n += 1;
+    }
+    std::fs::write(&path, text).map_err(|e| e.to_string())?;
+    Ok(path.to_string_lossy().to_string())
+}
+
+/// The usual menu bar, with "Check for Updates…" where Mac apps keep it.
+fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    let menu = Menu::default(app)?;
+    #[cfg(target_os = "macos")]
+    if let Some(first) = menu.items()?.first().and_then(|m| m.as_submenu()) {
+        let look = MenuItem::with_id(app, "update", "Check for Updates…", true, None::<&str>)?;
+        first.insert(&look, 1)?;
+    }
+    Ok(menu)
+}
+
+fn context() -> tauri::Context {
+    tauri::generate_context!()
+}
+
+/// Started by a coding agent: answer it instead of opening a window.
+pub fn serve_agent() {
+    agents::serve(&context().config().identifier);
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_opener::init())
+        .menu(menu)
+        .on_menu_event(|app, event| {
+            if event.id() == "update" {
+                let _ = app.emit("look-for-update", ());
+            }
+        })
         .manage(CrawlState::default())
+        .manage(pictures::Pictures::default())
+        .register_asynchronous_uri_scheme_protocol("pic", |ctx, request, responder| {
+            let app = ctx.app_handle().clone();
+            let path = request.uri().path().to_string();
+            std::thread::spawn(move || responder.respond(pictures::serve(&app, &path)));
+        })
         .invoke_handler(tauri::generate_handler![
             start_crawl,
             cancel_crawl,
@@ -170,9 +255,27 @@ pub fn run() {
             delete_report,
             diff_reports,
             save_html_report,
+            save_file,
             get_settings,
-            set_settings
+            set_settings,
+            agents::list_agents,
+            agents::connect_agent,
+            agents::agent_setup,
+            agents::set_open,
+            pictures::pictures_available,
+            pictures::saved_pictures,
+            pictures::recent_pictures,
+            pictures::take_pictures,
+            pictures::take_whole_page,
+            pictures::stop_pictures,
+            pictures::picture_data
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running crawlie");
+        .build(context())
+        .expect("error while running crawlie")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                pictures::quit(app);
+                agents::quit(app);
+            }
+        });
 }

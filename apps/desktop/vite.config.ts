@@ -1,10 +1,11 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import tailwind from "@tailwindcss/vite";
 import { fileURLToPath } from "node:url";
 
 // Tauri expects a fixed port and serves the built app from ../dist.
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), tailwind()],
   // Platform seam: `@platform/*` resolves the app's data layer to the
   // Tauri-backed `src/lib`. Embedders can point it at their own implementation
   // to reuse these views and components.
@@ -19,7 +20,7 @@ export default defineConfig({
     strictPort: true,
   },
   build: {
-    target: "es2021",
+    target: "safari15",
     outDir: "dist",
     sourcemap: false,
   },

@@ -7,6 +7,10 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 
+[lib]
+name = "crawlie_mcp"
+path = "src/lib.rs"
+
 [[bin]]
 name = "crawlie-mcp"
 path = "src/main.rs"

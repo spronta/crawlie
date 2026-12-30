@@ -686,6 +686,20 @@ async fn finish_issues(
     agent
 }
 
+fn page_event(page: &Page) -> CrawlEvent {
+    CrawlEvent::Page {
+        url: page.final_url.clone(),
+        title: page.title.clone(),
+        status: page.status,
+        depth: page.depth,
+        html: (200..300).contains(&page.status)
+            && page
+                .content_type
+                .as_deref()
+                .is_none_or(|c| c.contains("html")),
+    }
+}
+
 /// Run a full crawl + audit. `on_event` receives streaming progress; `cancel`
 /// can stop the crawl early (the partial result is still returned).
 pub async fn crawl<F>(
@@ -820,10 +834,15 @@ where
                     // Link discovery (above) already ran, so dropping a redirect
                     // duplicate here never costs crawl coverage.
                     if recorded_finals.insert(normalize_str(&page.final_url)) {
+                        on_event(page_event(&page));
                         pages.push(page);
                     }
                 }
-                Err(e) => pages.push(error_page(&u, depth, e.to_string())),
+                Err(e) => {
+                    let page = error_page(&u, depth, e.to_string());
+                    on_event(page_event(&page));
+                    pages.push(page);
+                }
             }
             on_event(CrawlEvent::Progress {
                 crawled: pages.len(),
@@ -1247,6 +1266,7 @@ where
                 Err(e) => error_page(&u, depth, e.to_string()),
             };
             if recorded_finals.insert(normalize_str(&page.final_url)) {
+                on_event(page_event(&page));
                 store
                     .insert(&page)
                     .map_err(|e| CrawlError::Client(e.to_string()))?;

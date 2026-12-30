@@ -1,5 +1,5 @@
 // Global crawl defaults, persisted to localStorage and applied to every new
-// crawl. The StartView still lets you override any of them per crawl.
+// crawl. Edited in the Options sheet.
 
 import type { CrawlConfig } from "./types";
 import { DEFAULT_CONFIG } from "./types";
@@ -17,6 +17,9 @@ export type CrawlDefaults = Pick<
   | "useSitemap"
   | "render"
   | "renderWaitMs"
+  | "delayMs"
+  | "autoThrottle"
+  | "probeBots"
 >;
 
 const KEY = "crawl-defaults";

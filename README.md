@@ -29,7 +29,7 @@ Crawl any site for broken links, redirects, missing metadata, AI-search gaps and
 
 </div>
 
-![The Crawlie desktop app showing a report: top fixes plus Health, GEO, Accessibility and Agent Readiness scores](docs/screenshot.png)
+![The Crawlie Mac app showing all 116 pages of a website on one map, with a to-do list and four scores](docs/screenshot.png)
 
 ### Built by Spronta
 
@@ -49,7 +49,7 @@ Crawlie doesn't need Spronta, now or ever. It's MIT licensed and runs entirely o
 npm i -g crawlie
 ```
 
-**The macOS app** — grab the signed `.dmg` from [Releases](https://github.com/spronta/crawlie/releases).
+**The Mac app**: [download Crawlie.dmg](https://github.com/spronta/crawlie/releases/latest/download/Crawlie.dmg), signed and notarized. It works on Apple and Intel Macs with macOS 13.3 or newer.
 
 **From source** — needs [Rust](https://rustup.rs) (engine/CLI/MCP) and, for the desktop app, [pnpm](https://pnpm.io) + Node:
 
@@ -245,16 +245,22 @@ crawlie fixes that. It's free, it's local-first, it's agent-native, and every is
 
 ## Desktop app
 
-A beautiful Tauri + React app (Geist design, light/dark, seamless window chrome):
+[Download Crawlie for Mac](https://github.com/spronta/crawlie/releases/latest/download/Crawlie.dmg). Type in an address and it reads every page, draws the whole site as one map and tells you what to fix.
+
+- **Map:** every page as a small picture, grouped by section. Pictures need Chrome, Chromium or Edge installed.
+- **To-do list:** plain English, most important first. Pick a problem and its pages light up.
+- **How to fix it:** why it matters, what to do and a prompt to copy for your AI agent.
+- **Connect your agent:** one button each for Claude Code, Codex, Cursor and others.
+- **Layers:** the site in 3D by how many clicks each page is from home.
+- **List:** 25 tables with filters, columns and spreadsheet export.
+
+To work on it (Tauri and React):
 
 ```bash
 cd apps/desktop
 pnpm install
-pnpm tauri dev          # live native crawls
-pnpm dev                # preview the UI in a browser (demo data, no backend)
+pnpm tauri dev
 ```
-
-Whole-site / single-page / URL-list modes, live progress, **Health**, **GEO** & **Accessibility** score rings, issues with built-in *why-it-matters* guidance, a sortable pages table, a per-page drawer (GEO signals, headers, schema, hreflang…), auto-saved report history, and one-click shareable HTML export.
 
 > First run, generate the icon set: `cd src-tauri/icons && python3 generate.py && cd .. && pnpm tauri icon icons/source.png`
 

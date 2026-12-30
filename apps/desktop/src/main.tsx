@@ -1,16 +1,10 @@
-import React from "react";
-import ReactDOM from "react-dom/client";
-import "@fontsource-variable/geist";
-import "@fontsource-variable/geist-mono";
-import "./styles/tokens.css";
-import "./styles/app.css";
-import { App } from "./App";
-import { initTheme } from "./lib/theme";
+import { createRoot } from "react-dom/client";
+import "./app/app.css";
+import { Shell } from "./app/Shell";
+import { set } from "./lib/store";
+import { openShared } from "./lib/shared";
 
-initTheme();
-
-ReactDOM.createRoot(document.getElementById("root")!).render(
-  <React.StrictMode>
-    <App />
-  </React.StrictMode>
-);
+// The same app opens both your own sites and a map somebody sent you.
+const sent = openShared();
+if (sent) set(sent);
+createRoot(document.getElementById("root")!).render(<Shell />);
