@@ -27,7 +27,7 @@ permissions:
 jobs:
   build:
     if: inputs.step != 'publish'
-    runs-on: macos-15-intel
+    runs-on: macos-15
     # Apple normally answers in minutes. Cap it so a stalled check fails fast.
     timeout-minutes: 45
     steps:
